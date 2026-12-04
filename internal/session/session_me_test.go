@@ -97,7 +97,7 @@ func TestMeAudioGoesOnlyToVirtualMic(t *testing.T) {
 func TestPrompterNoPlayerWrites(t *testing.T) {
 	r := newMeRig(t, func(s *settings.Settings) { s.SpeechMode = settings.SpeechPrompter })
 	me := r.session(t, true)
-	r.mic.Push(make([]int16, audio.FrameSamples))
+	r.mic.Push(voice())
 	waitFor(t, "frame sent in prompter mode", func() bool { return len(me.Sent()) == 1 })
 	me.Emit(translate.Event{Kind: translate.EvAudio, Audio: []int16{1, 2, 3}})
 	me.Emit(translate.Event{Kind: translate.EvTargetFinal, Text: "hello"})
@@ -173,6 +173,6 @@ func TestSetModeAndPTT(t *testing.T) {
 	waitFor(t, "frame while PTT down", func() bool { return len(me.Sent()) == 1 })
 	r.s.SetMode(settings.SpeechAlways)
 	r.s.SetPTT(false)
-	r.mic.Push(make([]int16, audio.FrameSamples))
+	r.mic.Push(voice())
 	waitFor(t, "frame in always mode", func() bool { return len(me.Sent()) >= 2 })
 }

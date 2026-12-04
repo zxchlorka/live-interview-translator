@@ -264,14 +264,14 @@ func (p *pipeline) start(ctx context.Context) error {
 func (p *pipeline) pump(frames <-chan []int16) {
 	defer p.s.wg.Done()
 	for fr := range frames {
+		out := [][]int16{fr}
 		if p.gate != nil {
-			var send bool
-			if fr, send = p.gate.Pass(fr); !send {
-				continue
-			}
+			out = p.gate.Pass(fr)
 		}
-		if t := p.current(); t != nil {
-			_ = t.Send(fr) // failures surface as EvClosed on the event loop
+		for _, f := range out {
+			if t := p.current(); t != nil {
+				_ = t.Send(f) // failures surface as EvClosed on the event loop
+			}
 		}
 	}
 }
