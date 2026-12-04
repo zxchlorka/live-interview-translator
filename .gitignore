@@ -5,3 +5,5 @@ frontend/dist/*
 !frontend/dist/.gitkeep
 *.wav
 .env
+docs/
+.idea/
