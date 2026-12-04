@@ -61,3 +61,20 @@ func TestSettingsFileHasNoKey(t *testing.T) {
 		t.Fatal("settings file contains the API key")
 	}
 }
+
+// gemini-2.5-flash is deprecated; files saved by earlier builds name it explicitly.
+func TestLoadReplacesDeprecatedTextModel(t *testing.T) {
+	dir := t.TempDir()
+	s := Default()
+	s.TextModel = "gemini-2.5-flash"
+	if err := Save(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TextModel != "gemini-3.5-flash-lite" {
+		t.Fatalf("TextModel = %q", got.TextModel)
+	}
+}

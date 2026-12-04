@@ -53,7 +53,7 @@ func Default() Settings {
 	return Settings{
 		Provider:    "gemini",
 		Model:       "gemini-4-live-translate",
-		TextModel:   "gemini-2.5-flash",
+		TextModel:   "gemini-3.5-flash-lite", // stable, cheap: ~2¢ per hour-long review
 		MyLang:      "ru",
 		TheirLang:   "en",
 		SpeechMode:  SpeechAlways,
@@ -85,6 +85,9 @@ func Load(dir string) (Settings, error) {
 		return s, err
 	}
 	err = json.Unmarshal(b, &s)
+	if s.TextModel == "gemini-2.5-flash" { // deprecated; Google reroutes it here anyway
+		s.TextModel = "gemini-3.5-flash-lite"
+	}
 	return s, err
 }
 
