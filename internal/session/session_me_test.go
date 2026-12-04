@@ -176,4 +176,3 @@ func TestSetModeAndPTT(t *testing.T) {
 	r.mic.Push(make([]int16, audio.FrameSamples))
 	waitFor(t, "frame in always mode", func() bool { return len(me.Sent()) >= 2 })
 }
-
