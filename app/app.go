@@ -17,6 +17,7 @@ import (
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
 	"github.com/zxchlorka/live-interview-translator/internal/session"
 	"github.com/zxchlorka/live-interview-translator/internal/settings"
+	"github.com/zxchlorka/live-interview-translator/internal/store"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/gemini"
 	"github.com/zxchlorka/live-interview-translator/internal/vdevice"
@@ -32,6 +33,7 @@ type Deps struct {
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
 	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
+	Store             *store.Store     // nil: no history
 	DefaultMic        audio.DefaultMic // nil: no default-mic fallback
 	DetectVirtualMic  func() (vdevice.Status, error)
 	InstallVirtualMic func(ctx context.Context) error
@@ -47,6 +49,7 @@ type App struct {
 	player   audio.Player
 	unhotkey func()
 	fallback *audio.Fallback
+	callID   string
 	lvl      levels
 }
 
@@ -56,7 +59,14 @@ func New() *App {
 		log.Printf("settings dir: %v", err)
 	}
 	a := &App{}
+	var st *store.Store
+	if path, err := store.DefaultPath(); err == nil {
+		if st, err = store.Open(path); err != nil {
+			log.Printf("history disabled: %v", err)
+		}
+	}
 	a.d = Deps{
+		Store:             st,
 		SettingsDir:       dir,
 		NewTranslator:     newTranslator,
 		NewSystem:         audio.NewSystem,
@@ -185,7 +195,7 @@ func (a *App) Start() error {
 	deps := session.Deps{
 		Translator: tr,
 		System:     a.lvl.tap(sys, &a.lvl.them),
-		OnLine:     func(l session.Line) { a.d.Emit(EventLine, l) },
+		OnLine:     a.onLine,
 		OnStatus:   a.statusEmitter("them"),
 		OnMeStatus: a.statusEmitter("me"),
 	}
@@ -207,10 +217,21 @@ func (a *App) Start() error {
 			}
 		}
 	}
+	if a.d.Store != nil {
+		id, err := a.d.Store.CreateCall(time.Now())
+		if err != nil {
+			log.Printf("history: %v", err)
+		}
+		a.callID = id
+	}
 	sess := session.New(deps, s)
 	if err := sess.Start(context.Background()); err != nil {
 		a.closePlayer()
 		a.restoreFallback()
+		if a.callID != "" {
+			a.d.Store.DeleteCall(a.callID) // nothing was said
+			a.callID = ""
+		}
 		return err
 	}
 	a.sess = sess
@@ -251,6 +272,19 @@ func (a *App) restoreFallback() {
 		log.Printf("restore default mic: %v", err)
 	}
 	a.fallback = nil
+}
+
+// onLine shows every line and writes final ones to history immediately.
+func (a *App) onLine(l session.Line) {
+	a.d.Emit(EventLine, l)
+	a.mu.Lock()
+	id := a.callID
+	a.mu.Unlock()
+	if l.Final && id != "" {
+		if err := a.d.Store.AppendLine(id, l); err != nil {
+			log.Printf("history: append: %v", err)
+		}
+	}
 }
 
 func (a *App) statusEmitter(speaker string) func(session.Status, error) {
@@ -351,11 +385,12 @@ func (a *App) SetPTT(down bool) {
 	}
 }
 
-// Stop ends the call. callID is empty until history exists (task 10).
+// Stop ends the call and returns its history ID ("" without history).
 func (a *App) Stop() (callID string, err error) {
 	a.mu.Lock()
 	sess := a.sess
 	a.sess = nil
+	callID = a.callID
 	if a.unhotkey != nil {
 		a.unhotkey()
 		a.unhotkey = nil
@@ -364,12 +399,18 @@ func (a *App) Stop() (callID string, err error) {
 	if sess == nil {
 		return "", nil
 	}
-	sess.Stop()
+	sess.Stop() // flushes the phrase in progress through onLine
 	a.mu.Lock()
 	a.closePlayer()
 	a.restoreFallback()
+	a.callID = ""
 	a.mu.Unlock()
-	return "", nil
+	if callID != "" {
+		if err := a.d.Store.FinishCall(callID, time.Now()); err != nil {
+			return callID, err
+		}
+	}
+	return callID, nil
 }
 
 // levels taps capture streams and emits throttled RMS levels for the UI.

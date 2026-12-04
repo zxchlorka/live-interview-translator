@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
+	"github.com/zxchlorka/live-interview-translator/internal/store"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/fake"
 )
@@ -265,5 +267,46 @@ func TestFallbackSwapsAndRestores(t *testing.T) {
 	a.Stop()
 	if id, _ := dm.Get(); id != "builtin" {
 		t.Fatalf("default mic after stop = %q", id)
+	}
+}
+
+func TestCallPersistedAsItGoes(t *testing.T) {
+	r := newTestRig(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "interp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r.app.d.Store = st
+	keystore.Set("gemini", "k")
+	if err := r.app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r.tr.Emit(translate.Event{Kind: translate.EvSourceFinal, Text: "hi"})
+	r.tr.Emit(translate.Event{Kind: translate.EvTargetFinal, Text: "привет"})
+	// Written before Stop: a crash now would keep the line.
+	deadline := time.Now().Add(3 * time.Second)
+	var calls []store.Call
+	for time.Now().Before(deadline) {
+		calls, _ = st.ListCalls()
+		if len(calls) == 1 {
+			if c, _ := st.GetCall(calls[0].ID); len(c.Lines) == 1 {
+				break
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d", len(calls))
+	}
+	if c, _ := st.GetCall(calls[0].ID); len(c.Lines) != 1 || c.EndedAt != nil {
+		t.Fatalf("mid-call: lines=%d ended=%v", len(c.Lines), c.EndedAt)
+	}
+	id, err := r.app.Stop()
+	if err != nil || id != calls[0].ID {
+		t.Fatalf("Stop = %q, %v", id, err)
+	}
+	if c, _ := st.GetCall(id); c.EndedAt == nil {
+		t.Fatal("call not finished after Stop")
 	}
 }
