@@ -73,7 +73,7 @@ function sourceName(id) {
 }
 
 function viewHints() {
-  const mic = st.vmic || 'BlackHole 2ch'
+  const mic = st.vmic || cableName()
   const items = HINTS.map((h) => `<details class="rows" style="padding:0 16px"><summary class="row" style="border:0;cursor:pointer;font-weight:500">${esc(h.name)}</summary>
     <div style="padding:0 0 14px;font-size:13.5px;line-height:1.5;display:flex;flex-direction:column;gap:6px">
     ${(h[getLang()] || h.ru).map((p) => `<span>${esc(p.replaceAll('{mic}', mic))}</span>`).join('')}</div></details>`).join('')
@@ -82,7 +82,7 @@ function viewHints() {
     <div class="page"><div class="main" style="gap:10px">
       <p class="lead" style="margin:0 0 8px">${esc(t('hintsLead', { mic }))}</p>
       ${items}
-      <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px;line-height:1.45">
+      <label class="mac-only" style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px;line-height:1.45">
         <input type="checkbox" data-change="fallback" ${st.settings.defaultMicFallback ? 'checked' : ''} style="margin-top:3px">
         <span>${esc(t('fallback'))}<br><span class="muted">${esc(t('fallbackHint'))}</span></span></label>
     </div></div>
@@ -372,8 +372,10 @@ async function loadDevices() {
   Object.assign(st, { inputs, sources, sourcesErr, vmic, preflight })
 }
 
+const cableName = () => (document.body.dataset.os === 'windows' ? 'VB-Cable' : 'BlackHole')
+
 function warnText(code) {
-  return t('warn.' + code, { name: st.vmic || 'BlackHole' })
+  return t('warn.' + code, { name: st.vmic || cableName() })
 }
 
 function vmicBlock() {
@@ -384,7 +386,7 @@ function vmicBlock() {
   }
   return `<div class="note warn" style="flex-direction:column;gap:10px"><div style="display:flex;gap:10px">${ICON.warn}
       <span><b>${esc(t('vmicMissing'))}</b><br>${esc(t('vmicMissingLead'))}</span></div>
-      <div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="installvmic">${esc(t('install'))}</button>
+      <div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="installvmic">${esc(t('install', { name: cableName() }))}</button>
       <button class="btn" data-action="recheck">${esc(t('recheck'))}</button></div></div>`
 }
 

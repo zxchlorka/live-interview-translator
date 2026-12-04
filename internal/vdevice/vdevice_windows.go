@@ -1,0 +1,21 @@
+package vdevice
+
+import (
+	"context"
+	"os/exec"
+)
+
+// VB-Audio's cable plays into "CABLE Input (VB-Audio Virtual Cable)".
+// Not "vb-audio": VoiceMeeter devices carry it too.
+var names = []string{"cable input"}
+
+// isRunning: Windows has no cheap "someone records from it" flag, so the
+// cable counts as used and the "call app isn't listening" warning stays off.
+func isRunning(string) bool { return true }
+
+// VB-Cable is donationware without redistribution rights: open the official page.
+const vbCablePage = "https://vb-audio.com/Cable/"
+
+func Install(ctx context.Context) error {
+	return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", vbCablePage).Run()
+}

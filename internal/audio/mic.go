@@ -67,20 +67,21 @@ func bytesToPCM(b []byte) []int16 {
 // mic captures a device at SampleRate mono S16; miniaudio converts rate and
 // channel count from whatever the hardware runs at.
 type mic struct {
-	id  string
-	mu  sync.Mutex
-	dev *malgo.Device
-	out chan []int16
+	id   string
+	kind malgo.DeviceType // Capture, or Loopback for system sound on Windows
+	mu   sync.Mutex
+	dev  *malgo.Device
+	out  chan []int16
 }
 
-func NewMic(deviceID string) (Capture, error) { return &mic{id: deviceID}, nil }
+func NewMic(deviceID string) (Capture, error) { return &mic{id: deviceID, kind: malgo.Capture}, nil }
 
 func (m *mic) Start(ctx context.Context) (<-chan []int16, error) {
 	c, err := malgoCtx()
 	if err != nil {
 		return nil, err
 	}
-	cfg := malgo.DefaultDeviceConfig(malgo.Capture)
+	cfg := malgo.DefaultDeviceConfig(m.kind)
 	cfg.Capture.Format = malgo.FormatS16
 	cfg.Capture.Channels = 1
 	cfg.SampleRate = SampleRate

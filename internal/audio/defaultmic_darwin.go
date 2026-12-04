@@ -64,6 +64,3 @@ func (SystemDefaultMic) Set(id string) error {
 	}
 	return nil
 }
-
-func GetDefaultInput() (string, error) { return SystemDefaultMic{}.Get() }
-func SetDefaultInput(id string) error  { return SystemDefaultMic{}.Set(id) }
