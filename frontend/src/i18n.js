@@ -24,7 +24,7 @@ const ru = {
   ready: 'Готово к созвону', readyLead: 'Нажми «Начать» и переключайся в звонок.',
   notReady: 'Почти готово', notReadyLead: 'Остался один шаг — добавь ключ.',
   languages: 'Языки', change: 'Сменить', toCall: 'В звонок',
-  pickInCall: 'В звонилке выбери его микрофоном', vmicLater: 'проверка в следующей версии',
+  pickInCall: 'В звонилке выбери его микрофоном',
   start: 'Начать', starting: 'Подключаюсь…',
   recent: 'НЕДАВНИЕ СОЗВОНЫ', noCalls: 'Здесь появятся созвоны с разбором.',
   // live
@@ -44,6 +44,13 @@ const ru = {
   'err.empty': 'Вставь ключ.',
   'warn.hotkey': 'Хоткей не работает: разреши приложению «Универсальный доступ» в Системных настройках → Конфиденциальность и безопасность.',
   meStopped: 'Перевод твоей речи остановлен: {err}',
+  vmicTitle: 'Виртуальный микрофон — {name}', vmicFound: 'Установлен, устройство найдено',
+  vmicMissing: 'Виртуальный микрофон не найден', vmicMissingLead: 'Без него перевод твоей речи не попадёт в звонок. Субтитры собеседника работают и так.',
+  install: 'Установить BlackHole', recheck: 'Проверить снова', found: 'найден', notFound: 'не найден',
+  pickMic: 'В Zoom, Meet или Telegram выбери микрофоном {name}',
+  'warn.no_virtual_mic': 'Виртуальный микрофон не найден: собеседник не услышит перевод твоей речи.',
+  'warn.virtual_mic_unused': 'Звонилка пока не слушает {name}. Выбери его микрофоном в настройках звонка.',
+  'warn.source_silent': 'В источнике звука тишина уже 15 секунд. Проверь, что звук звонка идёт из выбранного приложения.',
   toCallLang: 'В звонок · {lang}', tagSent: 'ушло в звонок', tagSending: 'идёт в звонок', tagRead: 'прочитай вслух',
 }
 
@@ -69,7 +76,7 @@ const en = {
   ready: 'Ready for the call', readyLead: 'Press Start and switch to your call.',
   notReady: 'Almost there', notReadyLead: 'One step left — add your key.',
   languages: 'Languages', change: 'Change', toCall: 'Into the call',
-  pickInCall: 'Pick it as the microphone in your call app', vmicLater: 'check comes in the next version',
+  pickInCall: 'Pick it as the microphone in your call app',
   start: 'Start', starting: 'Connecting…',
   recent: 'RECENT CALLS', noCalls: 'Calls with their reviews will show up here.',
   live: 'LIVE', connecting: 'CONNECTING…', reconnecting: 'RECONNECTING…', offline: 'OFFLINE', error: 'ERROR', stopped: 'STOPPED',
@@ -87,6 +94,13 @@ const en = {
   'err.empty': 'Paste a key.',
   'warn.hotkey': 'The hotkey does not work: allow the app in System Settings → Privacy & Security → Accessibility.',
   meStopped: 'Translation of your speech stopped: {err}',
+  vmicTitle: 'Virtual microphone — {name}', vmicFound: 'Installed, device found',
+  vmicMissing: 'Virtual microphone not found', vmicMissingLead: 'Without it your translated speech won’t reach the call. Their subtitles work anyway.',
+  install: 'Install BlackHole', recheck: 'Check again', found: 'found', notFound: 'not found',
+  pickMic: 'In Zoom, Meet or Telegram pick {name} as the microphone',
+  'warn.no_virtual_mic': 'No virtual microphone: the other side won’t hear your translated speech.',
+  'warn.virtual_mic_unused': 'Your call app isn’t listening to {name} yet. Pick it as the microphone in the call settings.',
+  'warn.source_silent': 'The sound source has been silent for 15 seconds. Check that the call audio comes from the chosen app.',
   toCallLang: 'Into the call · {lang}', tagSent: 'sent to the call', tagSending: 'going to the call', tagRead: 'read it aloud',
 }
 

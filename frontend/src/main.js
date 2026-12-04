@@ -22,6 +22,7 @@ const st = {
   strip: false, pinned: true, alpha: 1,
   level: { them: 0, me: 0 },
   meStatus: '', meErr: '', ptt: false, warnings: [],
+  vmic: '', preflight: [],
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -94,6 +95,7 @@ function viewOnboarding() {
   } else if (st.step === 2) {
     body = `
       <div><h1>${esc(t('soundTitle'))}</h1><p class="lead">${esc(t('soundLead'))}</p></div>
+      ${vmicBlock()}
       <div class="fields">
         <div class="field">
           <label for="mic">${esc(t('yourMic'))}</label>
@@ -157,9 +159,11 @@ function viewHome() {
           ${row(t('languages'), `${esc(langName(s.myLang))} ⇄ ${esc(langName(s.theirLang))}`, change(3))}
           ${row(t('yourMic'), esc(micName(s.micId)), change(2))}
           ${row(t('theirSound'), esc(sourceName(s.sourceId)), change(2))}
-          ${row(t('toCall'), `BlackHole 2ch<small>${esc(t('pickInCall'))}</small>`, `<span class="row-note muted">${esc(t('vmicLater'))}</span>`)}
+          ${row(t('toCall'), st.vmic ? `${esc(st.vmic)}<small>${esc(t('pickInCall'))}</small>` : esc(t('vmicMissing')),
+            st.vmic ? `<span class="row-note ok">${ICON.check}${esc(t('found'))}</span>` : change(2))}
         </div>
         <div class="field"><span class="field-label">${esc(t('howToSpeak'))}</span>${modeSegment()}</div>
+        ${st.preflight.map((w) => `<div class="note warn">${ICON.warn}<span>${esc(warnText(w))}</span></div>`).join('')}
         ${st.startErr ? `<div class="note error">${ICON.warn}<span>${esc(errText(st.startErr))}</span></div>` : ''}
         <div style="flex:1"></div>
         <div style="display:flex;align-items:center;gap:16px">
@@ -234,7 +238,7 @@ function viewLive() {
   else if (st.status === 'offline') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerOffline'))}</span></div>`
   else if (st.status === 'error') banner = `<div class="banner error">${ICON.warn}<span>${esc(errText(st.statusErr))}</span></div>`
   if (st.meStatus === 'error') banner += `<div class="banner error">${ICON.warn}<span>${esc(t('meStopped', { err: errText(st.meErr) }))}</span></div>`
-  for (const w of st.warnings) banner += `<div class="banner">${ICON.warn}<span>${esc(t('warn.' + w))}</span></div>`
+  for (const w of st.warnings) banner += `<div class="banner">${ICON.warn}<span>${esc(warnText(w))}</span></div>`
   return `
     <div class="bar" style="gap:10px;padding-right:6px">
       <span class="dot ${dotCls}"></span><span class="status-label">${esc(label)}</span>
@@ -276,11 +280,30 @@ async function save() {
 }
 
 async function loadDevices() {
-  const [inputs, sources, sourcesErr] = await Promise.all([Go.ListInputs(), Go.ListSources(), Go.SourcesError()])
-  Object.assign(st, { inputs, sources, sourcesErr })
+  const [inputs, sources, sourcesErr, vmic, preflight] = await Promise.all([
+    Go.ListInputs(), Go.ListSources(), Go.SourcesError(), Go.VirtualMicName(), Go.Preflight()])
+  Object.assign(st, { inputs, sources, sourcesErr, vmic, preflight })
+}
+
+function warnText(code) {
+  return t('warn.' + code, { name: st.vmic || 'BlackHole' })
+}
+
+function vmicBlock() {
+  if (st.vmic) {
+    return `<div class="rows"><div class="row"><span class="row-note ok" style="font-size:14px">${ICON.check}</span>
+      <span class="row-value">${esc(t('vmicTitle', { name: st.vmic }))}<small>${esc(t('vmicFound'))}</small></span></div>
+      <div class="row"><span class="row-value" style="font-weight:400;font-size:13px">${esc(t('pickMic', { name: st.vmic }))}</span></div></div>`
+  }
+  return `<div class="note warn" style="flex-direction:column;gap:10px"><div style="display:flex;gap:10px">${ICON.warn}
+      <span><b>${esc(t('vmicMissing'))}</b><br>${esc(t('vmicMissingLead'))}</span></div>
+      <div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="installvmic">${esc(t('install'))}</button>
+      <button class="btn" data-action="recheck">${esc(t('recheck'))}</button></div></div>`
 }
 
 const actions = {
+  async installvmic() { await Go.InstallVirtualMic() },
+  async recheck() { await loadDevices(); render() },
   async getkey() { BrowserOpenURL('https://aistudio.google.com/apikey') },
   async checkkey() {
     const key = st.keyInput.trim()
@@ -418,6 +441,10 @@ EventsOn('ptt', (down) => { st.ptt = down; if (st.view === 'live') render() })
 EventsOn('warning', (p) => {
   if (!st.warnings.includes(p.code)) st.warnings.push(p.code)
   if (st.view === 'live') render()
+})
+
+window.addEventListener('focus', async () => {
+  if (st.view === 'home' || (st.view === 'onboarding' && st.step === 2)) { await loadDevices(); render() }
 })
 
 setInterval(() => {

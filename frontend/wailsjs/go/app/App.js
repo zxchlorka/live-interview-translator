@@ -14,6 +14,10 @@ export function HasAPIKey(arg1) {
   return window['go']['app']['App']['HasAPIKey'](arg1);
 }
 
+export function InstallVirtualMic() {
+  return window['go']['app']['App']['InstallVirtualMic']();
+}
+
 export function ListInputs() {
   return window['go']['app']['App']['ListInputs']();
 }
@@ -24,6 +28,10 @@ export function ListOutputs() {
 
 export function ListSources() {
   return window['go']['app']['App']['ListSources']();
+}
+
+export function Preflight() {
+  return window['go']['app']['App']['Preflight']();
 }
 
 export function SaveSettings(arg1) {
@@ -60,4 +68,8 @@ export function StartError() {
 
 export function Stop() {
   return window['go']['app']['App']['Stop']();
+}
+
+export function VirtualMicName() {
+  return window['go']['app']['App']['VirtualMicName']();
 }

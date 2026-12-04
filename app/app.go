@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/zxchlorka/live-interview-translator/internal/settings"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/gemini"
+	"github.com/zxchlorka/live-interview-translator/internal/vdevice"
 )
 
 // Deps are the seams tests replace. New fills them with the real thing.
@@ -30,7 +30,10 @@ type Deps struct {
 	NewPlayer     func(deviceID string, rate int) (audio.Player, error) // virtual mic output
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
-	Emit          func(event string, data any)
+	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
+	DetectVirtualMic  func() (vdevice.Status, error)
+	InstallVirtualMic func(ctx context.Context) error
+	Emit              func(event string, data any)
 }
 
 type App struct {
@@ -51,13 +54,15 @@ func New() *App {
 	}
 	a := &App{}
 	a.d = Deps{
-		SettingsDir:   dir,
-		NewTranslator: newTranslator,
-		NewSystem:     audio.NewSystem,
-		NewMic:        audio.NewMic,
-		NewPlayer:     audio.NewPlayer,
-		ListOutputs:   audio.ListOutputs,
-		RegisterKey:   hotkey.Register,
+		SettingsDir:       dir,
+		NewTranslator:     newTranslator,
+		NewSystem:         audio.NewSystem,
+		NewMic:            audio.NewMic,
+		NewPlayer:         audio.NewPlayer,
+		ListOutputs:       audio.ListOutputs,
+		RegisterKey:       hotkey.Register,
+		DetectVirtualMic:  vdevice.Detect,
+		InstallVirtualMic: vdevice.Install,
 		Emit: func(event string, data any) {
 			if a.ctx != nil {
 				runtime.EventsEmit(a.ctx, event, data)
@@ -164,6 +169,7 @@ func (a *App) Start() error {
 		return err
 	}
 	a.lvl = levels{emit: a.d.Emit}
+	a.lvl.quiet.start(time.Now())
 	deps := session.Deps{
 		Translator: tr,
 		System:     a.lvl.tap(sys, &a.lvl.them),
@@ -212,17 +218,8 @@ func (a *App) virtualMicID(s settings.Settings) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	for _, d := range outs {
-		if isVirtualMic(d.Name) {
-			return d.ID, true
-		}
-	}
-	return "", false
-}
-
-func isVirtualMic(name string) bool {
-	n := strings.ToLower(name)
-	return strings.Contains(n, "blackhole") || strings.Contains(n, "vb-cable") || strings.Contains(n, "cable input")
+	d, ok := vdevice.Find(outs)
+	return d.ID, ok
 }
 
 func (a *App) closePlayer() {
@@ -326,6 +323,7 @@ type levels struct {
 	mu       sync.Mutex
 	them, me float64
 	last     time.Time
+	quiet    silence // on the "them" stream
 }
 
 type tapped struct {
@@ -357,6 +355,11 @@ func (t *tapped) Start(ctx context.Context) (<-chan []int16, error) {
 func (l *levels) update(dst *float64, v float64) {
 	l.mu.Lock()
 	*dst = v
+	if dst == &l.them && l.quiet.feed(v, time.Now()) {
+		l.mu.Unlock()
+		l.emit(EventWarning, WarningPayload{Code: string(WarnSourceSilent)})
+		l.mu.Lock()
+	}
 	if time.Since(l.last) < 100*time.Millisecond {
 		l.mu.Unlock()
 		return
