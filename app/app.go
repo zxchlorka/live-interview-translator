@@ -15,6 +15,7 @@ import (
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
 	"github.com/zxchlorka/live-interview-translator/internal/hotkey"
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
+	"github.com/zxchlorka/live-interview-translator/internal/review"
 	"github.com/zxchlorka/live-interview-translator/internal/session"
 	"github.com/zxchlorka/live-interview-translator/internal/settings"
 	"github.com/zxchlorka/live-interview-translator/internal/store"
@@ -33,7 +34,8 @@ type Deps struct {
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
 	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
-	Store             *store.Store     // nil: no history
+	Store             *store.Store // nil: no history
+	NewTextModel      func(provider, key, model string) review.TextModel
 	DefaultMic        audio.DefaultMic // nil: no default-mic fallback
 	DetectVirtualMic  func() (vdevice.Status, error)
 	InstallVirtualMic func(ctx context.Context) error
@@ -409,8 +411,50 @@ func (a *App) Stop() (callID string, err error) {
 		if err := a.d.Store.FinishCall(callID, time.Now()); err != nil {
 			return callID, err
 		}
+		a.RunReview(callID)
 	}
 	return callID, nil
+}
+
+// RunReview builds the post-call review in the background; EventReview
+// reports the result. Also used for calls that ended without one (crash).
+func (a *App) RunReview(callID string) error {
+	if a.d.Store == nil || a.d.NewTextModel == nil {
+		return errors.New("history is disabled")
+	}
+	s := a.GetSettings()
+	key, err := keystore.Get(s.Provider)
+	if errors.Is(err, keystore.ErrNotFound) {
+		return ErrNoKey
+	}
+	if err != nil {
+		return err
+	}
+	go func() {
+		err := a.review(a.d.NewTextModel(s.Provider, key, s.TextModel), callID, s.MyLang)
+		if err != nil {
+			log.Printf("review %s: %v", callID, err)
+		}
+		a.d.Emit(EventReview, ReviewPayload{CallID: callID, Error: errorCode(err)})
+	}()
+	return nil
+}
+
+func (a *App) review(m review.TextModel, callID, lang string) error {
+	c, err := a.d.Store.GetCall(callID)
+	if err != nil {
+		return err
+	}
+	if len(c.Lines) == 0 {
+		return errors.New("nothing was said")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	r, err := review.Generate(ctx, m, c.Lines, lang)
+	if err != nil {
+		return err
+	}
+	return a.d.Store.SaveReview(callID, r)
 }
 
 // levels taps capture streams and emits throttled RMS levels for the UI.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
+	"github.com/zxchlorka/live-interview-translator/internal/review"
 	"github.com/zxchlorka/live-interview-translator/internal/store"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/fake"
@@ -309,4 +311,47 @@ func TestCallPersistedAsItGoes(t *testing.T) {
 	if c, _ := st.GetCall(id); c.EndedAt == nil {
 		t.Fatal("call not finished after Stop")
 	}
+}
+
+type cannedModel struct{ out string }
+
+func (m cannedModel) Complete(context.Context, string) (string, error) { return m.out, nil }
+
+func TestReviewAfterStop(t *testing.T) {
+	r := newTestRig(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "interp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r.app.d.Store = st
+	r.app.d.NewTextModel = func(provider, key, model string) review.TextModel {
+		return cannedModel{`{"summary":"готово","agreements":[],"questions":[],"weak":[]}`}
+	}
+	keystore.Set("gemini", "k")
+	if err := r.app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r.tr.Emit(translate.Event{Kind: translate.EvTargetFinal, Text: "привет"})
+	time.Sleep(50 * time.Millisecond)
+	id, err := r.app.Stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		for _, e := range r.ev {
+			if p, ok := e.data.(ReviewPayload); ok && e.name == EventReview && p.CallID == id && p.Error == "" {
+				r.mu.Unlock()
+				if c, _ := st.GetCall(id); c.Review == nil || c.Review.Summary != "готово" {
+					t.Fatalf("review not saved: %+v", c.Review)
+				}
+				return
+			}
+		}
+		r.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("no review event")
 }

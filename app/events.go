@@ -15,7 +15,13 @@ const (
 	EventLevel   = "level"
 	EventWarning = "warning"
 	EventPTT     = "ptt" // bool: push-to-talk key down
+	EventReview  = "review"
 )
+
+type ReviewPayload struct {
+	CallID string `json:"callId"`
+	Error  string `json:"error,omitempty"` // as in StatusPayload; empty = saved
+}
 
 type WarningPayload struct {
 	Code string `json:"code"` // hotkey | no_virtual_mic | virtual_mic_unused | source_silent
