@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
+	"github.com/zxchlorka/live-interview-translator/internal/session"
 	"github.com/zxchlorka/live-interview-translator/internal/store"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/fake"
@@ -41,6 +42,7 @@ func TestStartDuringSlowStop(t *testing.T) {
 	}
 	themA := themSession(t, r.tr, 0)
 	themA.Emit(translate.Event{Kind: translate.EvTargetPartial, Text: "old call, unfinished"})
+	r.waitLine(t, "old call, unfinished") // Stop must find the phrase in progress
 
 	stopped := make(chan string)
 	go func() { id, _ := r.app.Stop(); stopped <- id }()
@@ -72,6 +74,24 @@ func TestStartDuringSlowStop(t *testing.T) {
 	if len(a.Lines) != 1 || a.Lines[0].Translated != "old call, unfinished" {
 		t.Fatalf("old call lines = %+v", a.Lines)
 	}
+}
+
+// waitLine waits until the UI got a line with this translation.
+func (r *testRig) waitLine(t *testing.T, translated string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		for _, e := range r.ev {
+			if l, ok := e.data.(session.Line); ok && l.Translated == translated {
+				r.mu.Unlock()
+				return
+			}
+		}
+		r.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no line %q", translated)
 }
 
 // themSession waits for the n-th "them" (text-only) session.
