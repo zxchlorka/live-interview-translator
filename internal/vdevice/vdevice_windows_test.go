@@ -16,6 +16,9 @@ func TestDetectFindsVBCable(t *testing.T) {
 	if !st.Installed || st.OutputID != "c" {
 		t.Fatalf("status = %+v", st)
 	}
+	if st.Name != "CABLE Output (VB-Audio Virtual Cable)" {
+		t.Fatalf("Name = %q: call apps record from the cable's Output side", st.Name)
+	}
 	if !st.InUse {
 		t.Fatal("InUse is not detectable on Windows and must not trigger the warning")
 	}

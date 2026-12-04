@@ -155,7 +155,7 @@ func TestStartRoutesTranslationToVirtualMic(t *testing.T) {
 			return player, nil
 		},
 		ListOutputs: func() ([]audio.Device, error) {
-			return []audio.Device{{ID: "spk", Name: "MacBook Speakers"}, {ID: "bh", Name: "BlackHole 2ch"}}, nil
+			return []audio.Device{{ID: "spk", Name: "MacBook Speakers"}, {ID: "bh", Name: cableName}}, nil
 		},
 		Emit: func(string, any) {},
 	})
@@ -167,7 +167,7 @@ func TestStartRoutesTranslationToVirtualMic(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	if playerID != "bh" {
-		t.Fatalf("player opened on %q, want the BlackHole device", playerID)
+		t.Fatalf("player opened on %q, want the virtual cable", playerID)
 	}
 	var me *fake.Session
 	for _, s := range tr.Sessions() {
@@ -226,7 +226,7 @@ func fallbackApp(t *testing.T, tr *fake.Fake, dm *fakeDefaultMic, micID *string)
 			return audio.NewFakeCapture(), nil
 		},
 		NewPlayer:   func(string, int) (audio.Player, error) { return audio.NewFakePlayer(playerRate), nil },
-		ListOutputs: func() ([]audio.Device, error) { return []audio.Device{{ID: "bh", Name: "BlackHole 2ch"}}, nil },
+		ListOutputs: func() ([]audio.Device, error) { return []audio.Device{{ID: "bh", Name: cableName}}, nil },
 		DefaultMic:  dm,
 		Emit:        func(string, any) {},
 	})

@@ -1,0 +1,47 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin/universal
+          - os: windows-latest
+            platform: windows/amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+      - run: go test ./...
+
+      - name: Build macOS app and dmg
+        if: runner.os == 'macOS'
+        run: |
+          wails build -clean -platform ${{ matrix.platform }}
+          mkdir dmg && cp -R build/bin/interp.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Live Interview Translator" -srcfolder dmg -ov -format UDZO \
+            "Live-Interview-Translator-${GITHUB_REF_NAME}-macos.dmg"
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          wails build -clean -platform ${{ matrix.platform }} -nsis
+          cp build/bin/*-installer.exe "Live-Interview-Translator-${GITHUB_REF_NAME}-windows-setup.exe"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Live-Interview-Translator-*
+          draft: true

@@ -36,6 +36,9 @@ import (
 // VB-Cable also ships a macOS build; accept either.
 var names = []string{"blackhole", "vb-cable"}
 
+// BlackHole has one name for both sides.
+func micName(out string) string { return out }
+
 // isRunning: malgo's CoreAudio device ID is the hex of the device UID.
 // Checked before the call starts: once we play into the cable it runs anyway.
 func isRunning(id string) bool {

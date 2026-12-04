@@ -11,7 +11,7 @@ import (
 type Status struct {
 	Installed bool
 	OutputID  string // device we play translated speech into
-	Name      string
+	Name      string // as call apps list it among microphones
 	InUse     bool // someone (the call app) reads it as a microphone
 }
 
@@ -42,5 +42,5 @@ func detect(outs []audio.Device, running func(id string) bool) Status {
 	if !ok {
 		return Status{}
 	}
-	return Status{Installed: true, OutputID: d.ID, Name: d.Name, InUse: running(d.ID)}
+	return Status{Installed: true, OutputID: d.ID, Name: micName(d.Name), InUse: running(d.ID)}
 }
