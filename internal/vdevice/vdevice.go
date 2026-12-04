@@ -12,7 +12,7 @@ type Status struct {
 	Installed bool
 	OutputID  string // device we play translated speech into
 	Name      string // as call apps list it among microphones
-	InUse     bool // someone (the call app) reads it as a microphone
+	InUse     bool   // someone (the call app) reads it as a microphone
 }
 
 // Detect looks for the cable among output devices.
@@ -43,4 +43,16 @@ func detect(outs []audio.Device, running func(id string) bool) Status {
 		return Status{}
 	}
 	return Status{Installed: true, OutputID: d.ID, Name: micName(d.Name), InUse: running(d.ID)}
+}
+
+// IsCableMic reports whether an input device is the cable's recording side:
+// capturing it as the user's mic would feed our own translation back in.
+func IsCableMic(name string) bool {
+	n := strings.ToLower(name)
+	for _, want := range micNames {
+		if strings.Contains(n, want) {
+			return true
+		}
+	}
+	return false
 }

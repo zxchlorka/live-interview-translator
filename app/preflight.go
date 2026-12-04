@@ -12,6 +12,7 @@ const (
 	WarnNoVirtualMic     Warning = "no_virtual_mic"
 	WarnVirtualMicUnused Warning = "virtual_mic_unused" // nobody reads the cable: the call app's mic is something else
 	WarnSourceSilent     Warning = "source_silent"
+	WarnMicIsCable       Warning = "mic_is_cable" // the chosen mic is the cable itself: "me" is off
 )
 
 // Preflight runs before Start. The cable's "in use" flag means the call app

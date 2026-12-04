@@ -34,6 +34,7 @@ type Deps struct {
 	NewSystem     func(sourceID string) (audio.Capture, error)
 	NewMic        func(deviceID string) (audio.Capture, error)          // nil: no "me" pipeline
 	NewPlayer     func(deviceID string, rate int) (audio.Player, error) // virtual mic output
+	ListInputs    func() ([]audio.Device, error)
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
 	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
@@ -55,7 +56,7 @@ type App struct {
 	unhotkey func()
 	fallback *audio.Fallback
 	callID   string
-	lvl      levels
+	lvl      *levels
 }
 
 func New() *App {
@@ -70,25 +71,31 @@ func New() *App {
 			log.Printf("history disabled: %v", err)
 		}
 	}
-	a.d = Deps{
+	a.d = realDeps(st, dir, func(event string, data any) {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, event, data)
+		}
+	})
+	return a
+}
+
+func realDeps(st *store.Store, dir string, emit func(string, any)) Deps {
+	return Deps{
 		Store:             st,
 		SettingsDir:       dir,
 		NewTranslator:     newTranslator,
+		NewTextModel:      func(_, key, model string) review.TextModel { return gemini.NewText(key, model) },
 		NewSystem:         audio.NewSystem,
 		NewMic:            audio.NewMic,
 		NewPlayer:         audio.NewPlayer,
+		ListInputs:        audio.ListInputs,
 		ListOutputs:       audio.ListOutputs,
 		RegisterKey:       hotkey.Register,
 		DefaultMic:        audio.SystemDefaultMic{},
 		DetectVirtualMic:  vdevice.Detect,
 		InstallVirtualMic: vdevice.Install,
-		Emit: func(event string, data any) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, event, data)
-			}
-		},
+		Emit:              emit,
 	}
-	return a
 }
 
 func NewWithDeps(d Deps) *App { return &App{d: d} }
@@ -153,7 +160,17 @@ func (a *App) HasAPIKey(provider string) bool {
 	return err == nil
 }
 
-func (a *App) ListInputs() []audio.Device  { return orEmpty(audio.ListInputs()) }
+// ListInputs hides the cable: it is never the user's own microphone.
+func (a *App) ListInputs() []audio.Device {
+	ins := []audio.Device{}
+	for _, d := range orEmpty(a.d.ListInputs()) {
+		if !vdevice.IsCableMic(d.Name) {
+			ins = append(ins, d)
+		}
+	}
+	return ins
+}
+
 func (a *App) ListOutputs() []audio.Device { return orEmpty(audio.ListOutputs()) }
 func (a *App) ListSources() []audio.Source { return orEmpty(audio.ListSources()) }
 func (a *App) SourcesError() string        { _, err := audio.ListSources(); return errorCode(err) }
@@ -195,12 +212,19 @@ func (a *App) Start() error {
 	if err != nil {
 		return err
 	}
-	a.lvl = levels{emit: a.d.Emit}
+	// Per call: the previous call's goroutines may still be finishing.
+	a.lvl = &levels{emit: a.d.Emit}
 	a.lvl.quiet.start(time.Now())
+	callID := ""
+	if a.d.Store != nil {
+		if callID, err = a.d.Store.CreateCall(time.Now()); err != nil {
+			log.Printf("history: %v", err)
+		}
+	}
 	deps := session.Deps{
 		Translator: tr,
 		System:     a.lvl.tap(sys, &a.lvl.them),
-		OnLine:     a.onLine,
+		OnLine:     func(l session.Line) { a.onLine(callID, l) },
 		OnStatus:   a.statusEmitter("them"),
 		OnMeStatus: a.statusEmitter("me"),
 	}
@@ -216,32 +240,45 @@ func (a *App) Start() error {
 				micID = a.startFallback(id, micID)
 			}
 		}
+		if micID != fallbackNoMic && a.isCableMic(micID) {
+			log.Printf("mic is the virtual cable: translation of your speech is off")
+			a.d.Emit(EventWarning, WarningPayload{Code: string(WarnMicIsCable)})
+			micID = fallbackNoMic
+		}
 		if micID != fallbackNoMic {
 			if mic, err := a.d.NewMic(micID); err == nil {
 				deps.Mic = a.lvl.tap(mic, &a.lvl.me)
 			}
 		}
 	}
-	if a.d.Store != nil {
-		id, err := a.d.Store.CreateCall(time.Now())
-		if err != nil {
-			log.Printf("history: %v", err)
-		}
-		a.callID = id
-	}
 	sess := session.New(deps, s)
 	if err := sess.Start(context.Background()); err != nil {
 		a.closePlayer()
 		a.restoreFallback()
-		if a.callID != "" {
-			a.d.Store.DeleteCall(a.callID) // nothing was said
-			a.callID = ""
+		if callID != "" {
+			a.d.Store.DeleteCall(callID) // nothing was said
 		}
 		return err
 	}
-	a.sess = sess
+	a.sess, a.callID = sess, callID
 	a.syncHotkey(s)
 	return nil
+}
+
+// isCableMic: id "" means the OS default input, resolved here.
+func (a *App) isCableMic(id string) bool {
+	if id == "" && a.d.DefaultMic != nil {
+		id, _ = a.d.DefaultMic.Get()
+	}
+	if id == "" || a.d.ListInputs == nil {
+		return false
+	}
+	for _, d := range orEmpty(a.d.ListInputs()) {
+		if d.ID == id {
+			return vdevice.IsCableMic(d.Name)
+		}
+	}
+	return false
 }
 
 // fallbackNoMic: the real mic is unknown (the cable already was the default),
@@ -279,12 +316,9 @@ func (a *App) restoreFallback() {
 	a.fallback = nil
 }
 
-// onLine shows every line and writes final ones to history immediately.
-func (a *App) onLine(l session.Line) {
+// onLine shows every line and writes final ones to its call's history at once.
+func (a *App) onLine(id string, l session.Line) {
 	a.d.Emit(EventLine, l)
-	a.mu.Lock()
-	id := a.callID
-	a.mu.Unlock()
 	if l.Final && id != "" {
 		if err := a.d.Store.AppendLine(id, l); err != nil {
 			log.Printf("history: append: %v", err)
@@ -392,10 +426,12 @@ func (a *App) SetPTT(down bool) {
 
 // Stop ends the call and returns its history ID ("" without history).
 func (a *App) Stop() (callID string, err error) {
+	// Take everything this call owns at once: a new Start may run while the
+	// teardown below is still in progress, and must keep its own state.
 	a.mu.Lock()
-	sess := a.sess
-	a.sess = nil
+	sess, player, fallback := a.sess, a.player, a.fallback
 	callID = a.callID
+	a.sess, a.player, a.fallback, a.callID = nil, nil, nil, ""
 	if a.unhotkey != nil {
 		a.unhotkey()
 		a.unhotkey = nil
@@ -405,16 +441,21 @@ func (a *App) Stop() (callID string, err error) {
 		return "", nil
 	}
 	sess.Stop() // flushes the phrase in progress through onLine
-	a.mu.Lock()
-	a.closePlayer()
-	a.restoreFallback()
-	a.callID = ""
-	a.mu.Unlock()
+	if player != nil {
+		player.Close()
+	}
+	if fallback != nil {
+		if err := fallback.Restore(); err != nil {
+			log.Printf("restore default mic: %v", err)
+		}
+	}
 	if callID != "" {
 		if err := a.d.Store.FinishCall(callID, time.Now()); err != nil {
 			return callID, err
 		}
-		a.RunReview(callID)
+		if err := a.RunReview(callID); err != nil {
+			a.d.Emit(EventReview, ReviewPayload{CallID: callID, Error: errorCode(err)})
+		}
 	}
 	return callID, nil
 }

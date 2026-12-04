@@ -355,3 +355,20 @@ func TestReviewAfterStop(t *testing.T) {
 	}
 	t.Fatal("no review event")
 }
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "interp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func setKey(t *testing.T) {
+	t.Helper()
+	if err := keystore.Set("gemini", "k"); err != nil {
+		t.Fatal(err)
+	}
+}

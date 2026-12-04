@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -22,6 +23,15 @@ const (
 	wsEndpoint   = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 	restEndpoint = "https://generativelanguage.googleapis.com"
 	outputRate   = 24000
+)
+
+// A dropped link often sends no TCP reset: without these the session would
+// look "live" for minutes while nothing arrives. Vars so tests can shorten them.
+var (
+	pingEvery        = 5 * time.Second
+	pingTimeout      = 5 * time.Second
+	handshakeTimeout = 10 * time.Second
+	writeTimeout     = 5 * time.Second
 )
 
 type Live struct {
@@ -68,6 +78,8 @@ func statusErr(code int) error {
 }
 
 func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session, error) {
+	ctx, cancelHS := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancelHS()
 	// The key goes in a header, so the URL is safe to appear in errors.
 	conn, resp, err := websocket.Dial(ctx, l.ws, &websocket.DialOptions{
 		HTTPHeader: http.Header{"x-goog-api-key": {l.apiKey}},
@@ -95,9 +107,31 @@ func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session,
 		return nil, fmt.Errorf("gemini: expected setupComplete")
 	}
 	sctx, cancel := context.WithCancel(context.Background())
-	s := &session{conn: conn, cfg: c, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
+	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
 	go s.readLoop()
+	go s.pingLoop(pingEvery, pingTimeout)
 	return s, nil
+}
+
+// pingLoop drops the connection when the peer stops answering; readLoop
+// then reports EvClosed and the pipeline reconnects.
+func (s *session) pingLoop(every, timeout time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, timeout)
+		err := s.conn.Ping(ctx)
+		cancel()
+		if err != nil && s.ctx.Err() == nil {
+			s.conn.CloseNow()
+			return
+		}
+	}
 }
 
 func setupMessage(model string, c translate.Config) map[string]any {
@@ -145,6 +179,8 @@ type session struct {
 	once   sync.Once
 	wmu    sync.Mutex
 
+	writeTimeout time.Duration
+
 	// Transcripts arrive as deltas; a turn boundary finalizes them.
 	// ponytail: delta-vs-cumulative is undocumented, confirm on the spike.
 	src, dst strings.Builder
@@ -160,7 +196,9 @@ func (s *session) Send(pcm []int16) error {
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	err := writeJSON(s.ctx, s.conn, map[string]any{"realtimeInput": map[string]any{"audio": map[string]any{
+	ctx, cancel := context.WithTimeout(s.ctx, s.writeTimeout)
+	defer cancel()
+	err := writeJSON(ctx, s.conn, map[string]any{"realtimeInput": map[string]any{"audio": map[string]any{
 		"data": base64.StdEncoding.EncodeToString(b), "mimeType": "audio/pcm;rate=16000",
 	}}})
 	if err != nil && s.ctx.Err() != nil {

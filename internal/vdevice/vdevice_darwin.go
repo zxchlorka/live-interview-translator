@@ -36,6 +36,9 @@ import (
 // VB-Cable also ships a macOS build; accept either.
 var names = []string{"blackhole", "vb-cable"}
 
+// Both sides of the cable carry the same name.
+var micNames = names
+
 // BlackHole has one name for both sides.
 func micName(out string) string { return out }
 

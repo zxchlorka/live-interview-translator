@@ -10,6 +10,8 @@ import (
 // Not "vb-audio": VoiceMeeter devices carry it too.
 var names = []string{"cable input"}
 
+var micNames = []string{"cable output"}
+
 // We play into "CABLE Input"; call apps record from "CABLE Output".
 func micName(out string) string { return strings.Replace(out, "CABLE Input", "CABLE Output", 1) }
 

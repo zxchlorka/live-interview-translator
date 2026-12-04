@@ -11,6 +11,7 @@ type FakeCapture struct {
 	ch       chan []int16
 	started  bool
 	StartErr error
+	StopHook func() // runs at the start of Stop, e.g. to make it slow
 }
 
 func NewFakeCapture() *FakeCapture { return &FakeCapture{ch: make(chan []int16, 1024)} }
@@ -29,6 +30,9 @@ func (f *FakeCapture) Start(context.Context) (<-chan []int16, error) {
 }
 
 func (f *FakeCapture) Stop() error {
+	if f.StopHook != nil {
+		f.StopHook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.started {
@@ -68,6 +72,12 @@ func (p *FakePlayer) Writes() [][]int16 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([][]int16(nil), p.writes...)
+}
+
+func (p *FakePlayer) Closed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
 }
 
 func (p *FakePlayer) Close() error {

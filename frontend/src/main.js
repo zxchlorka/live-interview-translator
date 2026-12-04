@@ -343,7 +343,7 @@ function viewLive() {
     </div>
     <div class="live-foot"><button class="icon-btn" style="width:auto;padding:0 4px;height:36px" data-action="cyclemode" aria-label="${esc(t('howToSpeak'))}">${modeHint()}</button><div style="flex:1"></div>
       ${voiceSelect()}
-      <button class="btn" data-action="stop"><span class="stop-sq"></span>${esc(t('stop'))}</button></div>`
+      <button class="btn" data-action="stop" ${st.stopping ? 'disabled' : ''}><span class="stop-sq"></span>${esc(t('stop'))}</button></div>`
 }
 
 function viewStrip() {
@@ -453,7 +453,10 @@ const actions = {
     render()
   },
   async stop() {
+    if (st.stopping) return
+    st.stopping = true
     const id = await Go.Stop().catch(() => '')
+    st.stopping = false
     st.view = 'home'; st.startedAt = 0; st.alpha = 1; st.lines = []; st.warnings = []
     document.documentElement.style.setProperty('--alpha', 1)
     WindowSetAlwaysOnTop(false)
