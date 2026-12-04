@@ -56,6 +56,13 @@ const ru = {
   fallback: 'Сделать виртуальный микрофон системным на время созвона',
   fallbackHint: 'Для звонилок без выбора микрофона. После «Стоп» вернётся твой микрофон.',
   allTabs: '{name} — все вкладки',
+  history: '← История', exportMd: 'Markdown', copyAI: 'Скопировать для ИИ', copied: 'Скопировано',
+  tabReview: 'Разбор', tabTranscript: 'Транскрипт', short: 'КОРОТКО', weakTitle: 'СЛАБЫЕ МЕСТА',
+  agreements: 'ДОГОВОРЁННОСТИ', questions: 'ВОПРОСЫ · {n}', better: 'Лучше:', noAgreements: 'Договорённостей не было.',
+  min: '{n} мин', lines: '{n} реплик', unfinished: 'не завершён',
+  reviewing: 'Готовлю разбор…', noReview: 'Разбора пока нет.', makeReview: 'Сделать разбор',
+  'err.review': 'Разбор не получился: {err}',
+  del: 'Удалить', delSure: 'Точно удалить?', saved: 'Сохранено: {path}',
   toCallLang: 'В звонок · {lang}', tagSent: 'ушло в звонок', tagSending: 'идёт в звонок', tagRead: 'прочитай вслух',
 }
 
@@ -111,6 +118,13 @@ const en = {
   fallback: 'Make the virtual mic the system default during calls',
   fallbackHint: 'For call apps without a mic choice. Your mic comes back after Stop.',
   allTabs: '{name} — all tabs',
+  history: '← History', exportMd: 'Markdown', copyAI: 'Copy for AI', copied: 'Copied',
+  tabReview: 'Review', tabTranscript: 'Transcript', short: 'IN SHORT', weakTitle: 'WEAK SPOTS',
+  agreements: 'AGREEMENTS', questions: 'QUESTIONS · {n}', better: 'Better:', noAgreements: 'No agreements.',
+  min: '{n} min', lines: '{n} lines', unfinished: 'not finished',
+  reviewing: 'Preparing the review…', noReview: 'No review yet.', makeReview: 'Make a review',
+  'err.review': 'The review failed: {err}',
+  del: 'Delete', delSure: 'Delete for sure?', saved: 'Saved: {path}',
   toCallLang: 'Into the call · {lang}', tagSent: 'sent to the call', tagSending: 'going to the call', tagRead: 'read it aloud',
 }
 

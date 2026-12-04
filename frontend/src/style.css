@@ -202,3 +202,33 @@ body[data-os="darwin"] .strip { padding-left: 80px; }
 .strip-primary { font-size: 14px; font-weight: 500; line-height: 1.3; }
 .strip-primary b { font-size: 11px; font-weight: 600; color: var(--muted); margin-right: 6px; }
 .strip-secondary { font-size: 12px; color: var(--muted); line-height: 1.3; padding-left: 25px; }
+
+/* History & call card (docs/design/Summary) */
+.call-item { display: flex; flex-direction: column; gap: 3px; padding: 9px 8px; border-radius: 8px; cursor: pointer; text-align: left; border: 0; background: none; color: inherit; font: inherit; }
+.call-item:hover { background: var(--surface); }
+.call-item b { font-size: 13.5px; font-weight: 500; }
+.call-item span { font-size: 12px; color: var(--muted); }
+.call-head { padding: 24px 32px 0; display: flex; align-items: flex-start; gap: 12px; }
+.call-head > div { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.call-title { font-family: inherit; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; border: 0; background: none; color: var(--text); padding: 0; outline: none; width: 100%; }
+.call-title:focus { box-shadow: 0 1px 0 var(--accent); }
+.call-meta { font-size: 13px; color: var(--muted); }
+.tabs { display: flex; gap: 20px; padding: 0 32px; margin-top: 18px; border-bottom: 1px solid var(--border); }
+.tabs button { height: 40px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-family: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
+.call-body { flex: 1; min-height: 0; overflow: auto; display: flex; gap: 28px; padding: 24px 32px 28px; }
+.call-body .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
+.call-body .col.narrow { flex: 0 0 330px; }
+.call-body h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); }
+.call-body p { margin: 0; font-size: 14.5px; line-height: 1.6; white-space: pre-line; }
+.weak { border-radius: 12px; background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; font-size: 13.5px; line-height: 1.55; }
+.weak b:first-child { font-size: 14px; font-weight: 600; }
+.weak .why { color: var(--muted); }
+.weak em { font-style: normal; font-weight: 600; color: var(--accent); }
+.dots { display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; line-height: 1.45; margin: 0; padding-left: 18px; }
+.qa { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; margin-bottom: 10px; }
+.qa span { color: var(--muted); font-size: 12.5px; }
+.turn { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.5; margin-bottom: 14px; }
+.turn small { font-size: 11.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; }
+.turn span { color: var(--muted); }
+.turn.me { background: var(--you); border-radius: 10px; padding: 10px 12px; }

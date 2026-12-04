@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
+	"github.com/zxchlorka/live-interview-translator/internal/export"
 	"github.com/zxchlorka/live-interview-translator/internal/hotkey"
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
 	"github.com/zxchlorka/live-interview-translator/internal/review"
@@ -508,4 +511,58 @@ func (l *levels) update(dst *float64, v float64) {
 	p := LevelPayload{Them: l.them, Me: l.me}
 	l.mu.Unlock()
 	l.emit(EventLevel, p)
+}
+
+var errNoHistory = errors.New("history is disabled")
+
+func (a *App) ListCalls() ([]store.Call, error) {
+	if a.d.Store == nil {
+		return []store.Call{}, nil
+	}
+	return a.d.Store.ListCalls()
+}
+
+func (a *App) GetCall(id string) (store.Call, error) {
+	if a.d.Store == nil {
+		return store.Call{}, errNoHistory
+	}
+	return a.d.Store.GetCall(id)
+}
+
+func (a *App) RenameCall(id, title string) error {
+	if a.d.Store == nil {
+		return errNoHistory
+	}
+	return a.d.Store.RenameCall(id, strings.TrimSpace(title))
+}
+
+func (a *App) DeleteCall(id string) error {
+	if a.d.Store == nil {
+		return errNoHistory
+	}
+	return a.d.Store.DeleteCall(id)
+}
+
+// ExportMarkdown asks where to save and writes the call there ("" if cancelled).
+func (a *App) ExportMarkdown(id string) (string, error) {
+	c, err := a.GetCall(id)
+	if err != nil {
+		return "", err
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		DefaultFilename: strings.NewReplacer("/", "-", ":", "-").Replace(c.Title) + ".md",
+		Filters:         []runtime.FileFilter{{DisplayName: "Markdown", Pattern: "*.md"}},
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(export.ToMarkdown(c)), 0o644)
+}
+
+func (a *App) CopyForAI(id string) error {
+	c, err := a.GetCall(id)
+	if err != nil {
+		return err
+	}
+	return runtime.ClipboardSetText(a.ctx, export.ForAI(c))
 }

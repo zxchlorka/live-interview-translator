@@ -6,6 +6,22 @@ export function APIKeyError(arg1, arg2) {
   return window['go']['app']['App']['APIKeyError'](arg1, arg2);
 }
 
+export function CopyForAI(arg1) {
+  return window['go']['app']['App']['CopyForAI'](arg1);
+}
+
+export function DeleteCall(arg1) {
+  return window['go']['app']['App']['DeleteCall'](arg1);
+}
+
+export function ExportMarkdown(arg1) {
+  return window['go']['app']['App']['ExportMarkdown'](arg1);
+}
+
+export function GetCall(arg1) {
+  return window['go']['app']['App']['GetCall'](arg1);
+}
+
 export function GetSettings() {
   return window['go']['app']['App']['GetSettings']();
 }
@@ -16,6 +32,10 @@ export function HasAPIKey(arg1) {
 
 export function InstallVirtualMic() {
   return window['go']['app']['App']['InstallVirtualMic']();
+}
+
+export function ListCalls() {
+  return window['go']['app']['App']['ListCalls']();
 }
 
 export function ListInputs() {
@@ -32,6 +52,14 @@ export function ListSources() {
 
 export function Preflight() {
   return window['go']['app']['App']['Preflight']();
+}
+
+export function RenameCall(arg1, arg2) {
+  return window['go']['app']['App']['RenameCall'](arg1, arg2);
+}
+
+export function RunReview(arg1) {
+  return window['go']['app']['App']['RunReview'](arg1);
 }
 
 export function SaveSettings(arg1) {

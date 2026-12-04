@@ -24,6 +24,7 @@ const st = {
   level: { them: 0, me: 0 },
   meStatus: '', meErr: '', ptt: false, warnings: [],
   vmic: '', preflight: [],
+  calls: [], call: null, tab: 'review', reviewing: {}, reviewErr: {}, delSure: false, notice: '',
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -45,7 +46,7 @@ const ICON = {
 // ---------- views ----------
 
 function render() {
-  const v = { onboarding: viewOnboarding, home: viewHome, hints: viewHints, live: st.strip ? viewStrip : viewLive }[st.view]
+  const v = { onboarding: viewOnboarding, home: viewHome, hints: viewHints, call: viewCall, live: st.strip ? viewStrip : viewLive }[st.view]
   root.innerHTML = v ? v() : ''
 }
 
@@ -192,9 +193,73 @@ function viewHome() {
           <button class="btn btn-primary btn-big" data-action="start" ${st.hasKey && !st.starting ? '' : 'disabled'}>${ICON.play}${esc(st.starting ? t('starting') : t('start'))}</button>
         </div>
       </div>
-      <aside class="side"><span class="side-title">${esc(t('recent'))}</span><span class="side-empty">${esc(t('noCalls'))}</span></aside>
+      <aside class="side"><span class="side-title">${esc(t('recent'))}</span>
+        ${st.calls.length ? st.calls.map((c) => `<button class="call-item" data-action="opencall" data-id="${esc(c.id)}">
+          <b>${esc(c.title)}</b><span>${esc(callMeta(c))}</span></button>`).join('') : `<span class="side-empty">${esc(t('noCalls'))}</span>`}</aside>
     </div>`
 }
+
+function callMeta(c, withLines) {
+  const d = new Date(c.startedAt)
+  const parts = [d.toLocaleDateString(getLang(), { day: 'numeric', month: 'long' }) + ', ' + d.toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' })]
+  parts.push(c.endedAt ? t('min', { n: Math.max(1, Math.round((new Date(c.endedAt) - d) / 60000)) }) : t('unfinished'))
+  if (withLines) parts.push(t('lines', { n: c.lines.length }))
+  return parts.join(' · ')
+}
+
+function reviewView(c) {
+  const r = c.review
+  if (!r) {
+    if (st.reviewing[c.id]) return `<div class="col"><p class="muted">${esc(t('reviewing'))}</p></div>`
+    const err = st.reviewErr[c.id]
+    return `<div class="col">${err ? `<div class="note error">${ICON.warn}<span>${esc(t('err.review', { err: errText(err) }))}</span></div>` : `<p class="muted">${esc(t('noReview'))}</p>`}
+      ${c.lines.length ? `<div><button class="btn btn-primary" data-action="review">${esc(t('makeReview'))}</button></div>` : ''}</div>`
+  }
+  return `<div class="col">
+      <section><h2>${esc(t('short'))}</h2><p>${esc(r.summary)}</p></section>
+      ${r.weak.length ? `<section><h2>${esc(t('weakTitle'))}</h2>${r.weak.map((w) => `<div class="weak"><b>«${esc(w.question)}»</b>
+        <span class="why">${esc(w.why)}</span><span><em>${esc(t('better'))}</em> ${esc(w.better)}</span></div>`).join('')}</section>` : ''}
+    </div>
+    <div class="col narrow">
+      <section><h2>${esc(t('agreements'))}</h2>${r.agreements.length
+        ? `<ul class="dots">${r.agreements.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : `<p class="muted" style="font-size:13.5px">${esc(t('noAgreements'))}</p>`}</section>
+      ${r.questions.length ? `<section><h2>${esc(t('questions', { n: r.questions.length }))}</h2>${r.questions.map((q) =>
+        `<div class="qa"><b style="font-weight:500">${esc(q.question)}</b>${q.questionTranslated ? `<span>${esc(q.questionTranslated)}</span>` : ''}</div>`).join('')}</section>` : ''}
+    </div>`
+}
+
+function transcriptView(c) {
+  return `<div class="col">${c.lines.map((l) => `<div class="turn ${l.speaker === 'me' ? 'me' : ''}">
+      <small>${esc(t(l.speaker === 'me' ? 'me' : 'them').toUpperCase())}</small>${esc(l.original)}${l.translated ? `<span>${esc(l.translated)}</span>` : ''}</div>`).join('')}</div>`
+}
+
+function viewCall() {
+  const c = st.call
+  return `
+    <div class="bar"><a data-action="home" style="font-size:13px;color:var(--muted)">${esc(t('history'))}</a><div class="bar-title"></div><div style="width:32px"></div></div>
+    <div class="call-head"><div>
+        <input class="call-title" data-change="rename" value="${esc(c.title)}" aria-label="title">
+        <span class="call-meta">${esc(callMeta(c, true))} · ${esc(langName(st.settings.myLang))} ⇄ ${esc(langName(st.settings.theirLang))}</span></div>
+      <button class="btn" data-action="exportmd">${esc(t('exportMd'))}</button>
+      <button class="btn btn-primary" data-action="copyai">${esc(st.notice === 'copied' ? t('copied') : t('copyAI'))}</button>
+      <button class="btn" data-action="delcall" style="${st.delSure ? 'color:var(--err)' : ''}">${esc(st.delSure ? t('delSure') : t('del'))}</button>
+    </div>
+    ${st.notice && st.notice !== 'copied' ? `<div style="padding:8px 32px 0;font-size:12.5px;color:var(--muted)">${esc(st.notice)}</div>` : ''}
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="${st.tab === 'review'}" data-action="tab" data-value="review">${esc(t('tabReview'))}</button>
+      <button role="tab" aria-selected="${st.tab === 'transcript'}" data-action="tab" data-value="transcript">${esc(t('tabTranscript'))}</button>
+    </div>
+    <div class="call-body">${st.tab === 'review' ? reviewView(c) : transcriptView(c)}</div>`
+}
+
+async function openCall(id) {
+  const [c, err] = await Go.GetCall(id).then((c) => [c, null], (e) => [null, e])
+  if (err) return
+  Object.assign(st, { call: c, view: 'call', tab: 'review', delSure: false, notice: '' })
+  render()
+}
+
+async function loadCalls() { st.calls = (await Go.ListCalls()) || [] }
 
 function statusView() {
   const map = {
@@ -386,12 +451,39 @@ const actions = {
     render()
   },
   async stop() {
-    await Go.Stop()
-    st.view = 'home'; st.startedAt = 0; st.alpha = 1
+    const id = await Go.Stop().catch(() => '')
+    st.view = 'home'; st.startedAt = 0; st.alpha = 1; st.lines = []; st.warnings = []
     document.documentElement.style.setProperty('--alpha', 1)
     WindowSetAlwaysOnTop(false)
     WindowSetSize(960, 640)
+    await loadCalls()
+    if (id) { st.reviewing[id] = true; return openCall(id) }
     render()
+  },
+  async opencall(el) { await openCall(el.dataset.id) },
+  async home() { await loadCalls(); st.view = 'home'; render() },
+  async tab(el) { st.tab = el.dataset.value; render() },
+  async review() {
+    const id = st.call.id
+    const err = await Go.RunReview(id).then(() => '', (e) => String(e))
+    if (err) st.reviewErr[id] = err
+    else { st.reviewing[id] = true; delete st.reviewErr[id] }
+    render()
+  },
+  async exportmd() {
+    const path = await Go.ExportMarkdown(st.call.id).catch(() => '')
+    st.notice = path ? t('saved', { path }) : ''
+    render()
+  },
+  async copyai() {
+    await Go.CopyForAI(st.call.id)
+    st.notice = 'copied'; render()
+    setTimeout(() => { if (st.notice === 'copied') { st.notice = ''; render() } }, 2000)
+  },
+  async delcall() {
+    if (!st.delSure) { st.delSure = true; return render() }
+    await Go.DeleteCall(st.call.id)
+    await actions.home()
   },
   async opacity() {
     const steps = [1, 0.85, 0.7, 0.55]
@@ -412,6 +504,11 @@ const actions = {
 }
 
 const changes = {
+  async rename(v) {
+    if (!v.trim()) return render()
+    await Go.RenameCall(st.call.id, v)
+    st.call.title = v.trim()
+  },
   async fallback(_, el) {
     st.settings.defaultMicFallback = el.checked
     await save()
@@ -466,6 +563,11 @@ EventsOn('level', (p) => {
   if (st.view === 'live' && !st.strip && was !== speaking()) render()
 })
 EventsOn('ptt', (down) => { st.ptt = down; if (st.view === 'live') render() })
+EventsOn('review', async (p) => {
+  delete st.reviewing[p.callId]
+  if (p.error) st.reviewErr[p.callId] = p.error
+  if (st.view === 'call' && st.call?.id === p.callId) await openCall(p.callId)
+})
 EventsOn('warning', (p) => {
   if (!st.warnings.includes(p.code)) st.warnings.push(p.code)
   if (st.view === 'live') render()
@@ -488,7 +590,7 @@ async function boot() {
   setLang(st.settings.uiLang)
   document.documentElement.lang = st.settings.uiLang
   st.hasKey = await Go.HasAPIKey(st.settings.provider)
-  await loadDevices()
+  await Promise.all([loadDevices(), loadCalls()])
   st.view = st.hasKey ? 'home' : 'onboarding'
   st.step = 1
   render()
