@@ -17,8 +17,10 @@
         <string>{{.Info.ProductVersion}}</string>
         <key>CFBundleIconFile</key>
         <string>iconfile</string>
+        <key>NSMicrophoneUsageDescription</key>
+        <string>Your speech is translated and sent to the call as your voice. / Ваша речь переводится и уходит в звонок вашим голосом.</string>
         <key>LSMinimumSystemVersion</key>
-        <string>10.13.0</string>
+        <string>14.0.0</string>
         <key>NSHighResolutionCapable</key>
         <string>true</string>
         <key>NSHumanReadableCopyright</key>
