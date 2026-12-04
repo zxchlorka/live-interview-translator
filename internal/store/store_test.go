@@ -151,8 +151,9 @@ func TestLongCall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("3600 appends took %v (> 2 s)", d)
+	// Loose: -race on a shared CI runner is ~20x slower; this catches per-line fsync stalls.
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("3600 appends took %v (> 10 s)", d)
 	}
 	var mode string
 	s.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode)
