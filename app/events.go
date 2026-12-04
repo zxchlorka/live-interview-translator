@@ -10,14 +10,21 @@ import (
 // Wails event names. Payloads: EventLine → session.Line, EventStatus →
 // StatusPayload, EventLevel → LevelPayload.
 const (
-	EventLine   = "line"
-	EventStatus = "status"
-	EventLevel  = "level"
+	EventLine    = "line"
+	EventStatus  = "status"
+	EventLevel   = "level"
+	EventWarning = "warning"
+	EventPTT     = "ptt" // bool: push-to-talk key down
 )
 
+type WarningPayload struct {
+	Code string `json:"code"` // hotkey | no_virtual_mic | virtual_mic_unused | source_silent
+}
+
 type StatusPayload struct {
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"` // code for the UI: auth | quota | permission | no_key | message
+	Speaker string `json:"speaker"` // them | me
+	Status  string `json:"status"`
+	Error   string `json:"error,omitempty"` // code for the UI: auth | quota | permission | no_key | message
 }
 
 type LevelPayload struct {

@@ -135,3 +135,61 @@ func TestStatusErrorCode(t *testing.T) {
 		t.Fatalf("nil → %q", got)
 	}
 }
+
+func TestStartRoutesTranslationToVirtualMic(t *testing.T) {
+	keyring.MockInit()
+	tr := fake.New()
+	player := audio.NewFakePlayer(playerRate)
+	var playerID string
+	a := NewWithDeps(Deps{
+		SettingsDir:   t.TempDir(),
+		NewTranslator: func(string, string, string) (translate.Translator, error) { return tr, nil },
+		NewSystem:     func(string) (audio.Capture, error) { return audio.NewFakeCapture(), nil },
+		NewMic:        func(string) (audio.Capture, error) { return audio.NewFakeCapture(), nil },
+		NewPlayer: func(id string, rate int) (audio.Player, error) {
+			playerID = id
+			return player, nil
+		},
+		ListOutputs: func() ([]audio.Device, error) {
+			return []audio.Device{{ID: "spk", Name: "MacBook Speakers"}, {ID: "bh", Name: "BlackHole 2ch"}}, nil
+		},
+		Emit: func(string, any) {},
+	})
+	t.Cleanup(func() { a.Stop() })
+	if err := keystore.Set("gemini", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if playerID != "bh" {
+		t.Fatalf("player opened on %q, want the BlackHole device", playerID)
+	}
+	var me *fake.Session
+	for _, s := range tr.Sessions() {
+		if s.Config().ReturnAudio {
+			me = s
+		}
+	}
+	if me == nil {
+		t.Fatal("no me session")
+	}
+	me.Emit(translate.Event{Kind: translate.EvAudio, Audio: []int16{1, 2, 3}})
+	deadline := time.Now().Add(3 * time.Second)
+	for len(player.Writes()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(player.Writes()) != 1 {
+		t.Fatal("translated audio did not reach the virtual mic")
+	}
+}
+
+func TestSetModePersists(t *testing.T) {
+	r := newTestRig(t)
+	if err := r.app.SetMode("prompter"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.app.GetSettings().SpeechMode; got != "prompter" {
+		t.Fatalf("mode = %q", got)
+	}
+}

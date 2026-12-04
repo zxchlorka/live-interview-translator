@@ -43,10 +43,14 @@ const (
 type Deps struct {
 	Translator translate.Translator
 	System     audio.Capture
-	Mic        audio.Capture // nil until task 7
-	VirtualMic audio.Player  // nil until task 7
-	OnLine     func(Line)    // every new or updated line
-	OnStatus   func(Status, error)
+	Mic        audio.Capture // nil: no "me" pipeline
+	VirtualMic audio.Player  // nil: translated speech is not played anywhere
+	// VirtualMicRate is the rate VirtualMic was opened at; translated audio
+	// is resampled to it. 0 = the translator's output rate.
+	VirtualMicRate int
+	OnLine         func(Line)          // every new or updated line
+	OnStatus       func(Status, error) // "them" pipeline
+	OnMeStatus     func(Status, error) // "me" pipeline; its failures never stop "them"
 }
 
 type Session struct {
@@ -60,6 +64,9 @@ type Session struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	them    *pipeline
+	me      *pipeline // nil without Deps.Mic
+	gate    *Gate
+	ctx     context.Context
 	started bool
 }
 
@@ -67,10 +74,15 @@ func New(d Deps, s settings.Settings) *Session {
 	return &Session{d: d, set: s, clock: realClock{}}
 }
 
-// Start opens the "them" pipeline. Auth/quota errors at open fail Start.
+func voiceOf(s settings.Settings) translate.Voice {
+	return translate.Voice{Mode: string(s.VoiceMode), Preset: s.VoicePreset}
+}
+
+// Start opens the "them" pipeline and, with a mic, the "me" pipeline.
+// "them" failing to open fails Start; "me" failing is reported via OnMeStatus.
 func (s *Session) Start(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
-	s.them = &pipeline{s: s, speaker: Them, capture: s.d.System,
+	s.them = &pipeline{s: s, speaker: Them, capture: s.d.System, onStatus: s.d.OnStatus,
 		cfg: translate.Config{TargetLang: s.set.MyLang}}
 	s.them.status(StatusConnecting, nil)
 	if err := s.them.start(ctx); err != nil {
@@ -78,10 +90,47 @@ func (s *Session) Start(ctx context.Context) error {
 		s.them.status(StatusError, err)
 		return err
 	}
+	if s.d.Mic != nil {
+		s.gate = NewGate(s.set.SpeechMode)
+		s.me = &pipeline{s: s, speaker: Me, capture: s.d.Mic, onStatus: s.d.OnMeStatus, gate: s.gate,
+			player: s.d.VirtualMic, playerRate: s.d.VirtualMicRate,
+			cfg: translate.Config{TargetLang: s.set.TheirLang, ReturnAudio: true, Voice: voiceOf(s.set)}}
+		s.me.status(StatusConnecting, nil)
+		if err := s.me.start(ctx); err != nil {
+			s.me.status(StatusError, err)
+			s.me = nil
+		}
+	}
 	s.mu.Lock()
-	s.cancel, s.started = cancel, true
+	s.ctx, s.cancel, s.started = ctx, cancel, true
 	s.mu.Unlock()
 	return nil
+}
+
+// SetMode switches the speech mode mid-call.
+func (s *Session) SetMode(m settings.SpeechMode) {
+	if s.gate != nil {
+		s.gate.SetMode(m)
+	}
+}
+
+// SetPTT reports the push-to-talk key state.
+func (s *Session) SetPTT(down bool) {
+	if s.gate != nil {
+		s.gate.SetPTT(down)
+	}
+}
+
+// SetVoice reopens only the "me" translator session with a new voice.
+// The "them" pipeline and the dialogue are untouched.
+func (s *Session) SetVoice(v translate.Voice) error {
+	s.mu.Lock()
+	me, ctx := s.me, s.ctx
+	s.mu.Unlock()
+	if me == nil {
+		return nil
+	}
+	return me.replace(ctx, v)
 }
 
 // Stop ends all pipelines and returns final lines in the order they ended.
@@ -95,8 +144,14 @@ func (s *Session) Stop() []Line {
 	if started {
 		cancel()
 		s.them.capture.Stop()
+		if s.me != nil {
+			s.me.capture.Stop()
+		}
 		s.wg.Wait()
 		s.them.status(StatusStopped, nil)
+		if s.me != nil {
+			s.me.status(StatusStopped, nil)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,20 +178,55 @@ func (s *Session) nextID(sp Speaker) string {
 
 // pipeline is one direction: capture → translator session → lines (+ audio).
 type pipeline struct {
-	s       *Session
-	speaker Speaker
-	capture audio.Capture
-	cfg     translate.Config
+	s          *Session
+	speaker    Speaker
+	capture    audio.Capture
+	onStatus   func(Status, error)
+	gate       *Gate        // "me" only: speech mode filter
+	player     audio.Player // "me" only: translated speech goes here, never the mic
+	playerRate int
 
 	mu   sync.Mutex
+	cfg  translate.Config
 	cur  translate.Session // nil while reconnecting: frames are dropped
-	line *Line             // phrase in progress
+	line *Line             // phrase in progress; owned by the run goroutine
 }
 
 func (p *pipeline) status(st Status, err error) {
-	if p.s.d.OnStatus != nil {
-		p.s.d.OnStatus(st, err)
+	if p.onStatus != nil {
+		p.onStatus(st, err)
 	}
+}
+
+func (p *pipeline) config() translate.Config {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg
+}
+
+// replace opens a session with a new voice, swaps it in and closes the old
+// one; run notices the swap and carries on without reconnecting.
+func (p *pipeline) replace(ctx context.Context, v translate.Voice) error {
+	p.mu.Lock()
+	p.cfg.Voice = v
+	cfg, old := p.cfg, p.cur
+	p.mu.Unlock()
+	if old == nil {
+		return nil // reconnecting: the next Open picks up the new voice
+	}
+	sess, err := p.s.d.Translator.Open(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if p.cur != old { // reconnect or another replace won the race
+		p.mu.Unlock()
+		sess.Close()
+		return nil
+	}
+	p.cur = sess
+	p.mu.Unlock()
+	return old.Close()
 }
 
 func (p *pipeline) current() translate.Session {
@@ -152,7 +242,7 @@ func (p *pipeline) setCurrent(t translate.Session) {
 }
 
 func (p *pipeline) start(ctx context.Context) error {
-	sess, err := p.s.d.Translator.Open(ctx, p.cfg)
+	sess, err := p.s.d.Translator.Open(ctx, p.config())
 	if err != nil {
 		return err
 	}
@@ -174,6 +264,12 @@ func (p *pipeline) start(ctx context.Context) error {
 func (p *pipeline) pump(frames <-chan []int16) {
 	defer p.s.wg.Done()
 	for fr := range frames {
+		if p.gate != nil {
+			var send bool
+			if fr, send = p.gate.Pass(fr); !send {
+				continue
+			}
+		}
 		if t := p.current(); t != nil {
 			_ = t.Send(fr) // failures surface as EvClosed on the event loop
 		}
@@ -184,9 +280,18 @@ func (p *pipeline) run(ctx context.Context, sess translate.Session) {
 	defer p.s.wg.Done()
 	for {
 		err := p.consume(ctx, sess)
-		p.setCurrent(nil)
 		sess.Close()
+		p.mu.Lock()
+		next := p.cur
+		if next == sess {
+			p.cur = nil
+		}
+		p.mu.Unlock()
 		p.finishLine()
+		if next != nil && next != sess && ctx.Err() == nil { // swapped by replace
+			sess = next
+			continue
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -222,13 +327,22 @@ func (p *pipeline) consume(ctx context.Context, sess translate.Session) error {
 				}
 				continue // a non-fatal error is followed by EvClosed
 			}
-			p.handle(ev)
+			p.handle(ev, sess.OutputRate())
 		}
 	}
 }
 
-func (p *pipeline) handle(ev translate.Event) {
+func (p *pipeline) handle(ev translate.Event, rate int) {
 	switch ev.Kind {
+	case translate.EvAudio:
+		if p.player == nil || (p.gate != nil && !p.gate.WantAudioOut()) {
+			return
+		}
+		to := p.playerRate
+		if to == 0 {
+			to = rate
+		}
+		_ = p.player.Write(audio.Resample(ev.Audio, rate, to))
 	case translate.EvSourcePartial, translate.EvSourceFinal:
 		l := p.ensureLine()
 		l.Original = ev.Text

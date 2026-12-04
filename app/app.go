@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
+	"github.com/zxchlorka/live-interview-translator/internal/hotkey"
 	"github.com/zxchlorka/live-interview-translator/internal/keystore"
 	"github.com/zxchlorka/live-interview-translator/internal/session"
 	"github.com/zxchlorka/live-interview-translator/internal/settings"
@@ -24,6 +26,10 @@ type Deps struct {
 	SettingsDir   string
 	NewTranslator func(provider, key, model string) (translate.Translator, error)
 	NewSystem     func(sourceID string) (audio.Capture, error)
+	NewMic        func(deviceID string) (audio.Capture, error)          // nil: no "me" pipeline
+	NewPlayer     func(deviceID string, rate int) (audio.Player, error) // virtual mic output
+	ListOutputs   func() ([]audio.Device, error)
+	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
 	Emit          func(event string, data any)
 }
 
@@ -31,9 +37,11 @@ type App struct {
 	ctx context.Context
 	d   Deps
 
-	mu   sync.Mutex
-	sess *session.Session
-	lvl  levels
+	mu       sync.Mutex
+	sess     *session.Session
+	player   audio.Player
+	unhotkey func()
+	lvl      levels
 }
 
 func New() *App {
@@ -46,6 +54,10 @@ func New() *App {
 		SettingsDir:   dir,
 		NewTranslator: newTranslator,
 		NewSystem:     audio.NewSystem,
+		NewMic:        audio.NewMic,
+		NewPlayer:     audio.NewPlayer,
+		ListOutputs:   audio.ListOutputs,
+		RegisterKey:   hotkey.Register,
 		Emit: func(event string, data any) {
 			if a.ctx != nil {
 				runtime.EventsEmit(a.ctx, event, data)
@@ -124,6 +136,10 @@ func orEmpty[T any](v []T, err error) []T {
 	return v
 }
 
+// playerRate is the rate the virtual mic player runs at: Gemini's output
+// rate, so no resampling in Go; miniaudio converts to the device rate.
+const playerRate = 24000
+
 // Start begins a call. Errors come back to the frontend as codes via errorCode.
 func (a *App) Start() error {
 	a.mu.Lock()
@@ -148,34 +164,159 @@ func (a *App) Start() error {
 		return err
 	}
 	a.lvl = levels{emit: a.d.Emit}
-	sess := session.New(session.Deps{
+	deps := session.Deps{
 		Translator: tr,
 		System:     a.lvl.tap(sys, &a.lvl.them),
 		OnLine:     func(l session.Line) { a.d.Emit(EventLine, l) },
-		OnStatus: func(st session.Status, err error) {
-			a.d.Emit(EventStatus, StatusPayload{Status: string(st), Error: errorCode(err)})
-		},
-	}, s)
+		OnStatus:   a.statusEmitter("them"),
+		OnMeStatus: a.statusEmitter("me"),
+	}
+	if a.d.NewMic != nil {
+		if mic, err := a.d.NewMic(s.MicID); err == nil {
+			deps.Mic = a.lvl.tap(mic, &a.lvl.me)
+		}
+		if id, ok := a.virtualMicID(s); ok {
+			if p, err := a.d.NewPlayer(id, playerRate); err == nil {
+				deps.VirtualMic, deps.VirtualMicRate, a.player = p, playerRate, p
+			} else {
+				log.Printf("virtual mic: %v", err)
+			}
+		}
+	}
+	sess := session.New(deps, s)
 	if err := sess.Start(context.Background()); err != nil {
+		a.closePlayer()
 		return err
 	}
 	a.sess = sess
+	a.syncHotkey(s)
 	return nil
+}
+
+func (a *App) statusEmitter(speaker string) func(session.Status, error) {
+	return func(st session.Status, err error) {
+		a.d.Emit(EventStatus, StatusPayload{Speaker: speaker, Status: string(st), Error: errorCode(err)})
+	}
+}
+
+// virtualMicID picks the output that feeds the call: the configured one, or
+// the first BlackHole / VB-Cable device found.
+func (a *App) virtualMicID(s settings.Settings) (string, bool) {
+	if s.VirtualMicID != "" {
+		return s.VirtualMicID, true
+	}
+	if a.d.ListOutputs == nil {
+		return "", false
+	}
+	outs, err := a.d.ListOutputs()
+	if err != nil {
+		return "", false
+	}
+	for _, d := range outs {
+		if isVirtualMic(d.Name) {
+			return d.ID, true
+		}
+	}
+	return "", false
+}
+
+func isVirtualMic(name string) bool {
+	n := strings.ToLower(name)
+	return strings.Contains(n, "blackhole") || strings.Contains(n, "vb-cable") || strings.Contains(n, "cable input")
+}
+
+func (a *App) closePlayer() {
+	if a.player != nil {
+		a.player.Close()
+		a.player = nil
+	}
+}
+
+// syncHotkey registers push-to-talk in hotkey mode and drops it otherwise.
+// Called with a.mu held.
+func (a *App) syncHotkey(s settings.Settings) {
+	if a.unhotkey != nil {
+		a.unhotkey()
+		a.unhotkey = nil
+	}
+	if a.sess == nil || s.SpeechMode != settings.SpeechHotkey || a.d.RegisterKey == nil {
+		return
+	}
+	sess := a.sess
+	ptt := func(down bool) func() {
+		return func() { sess.SetPTT(down); a.d.Emit(EventPTT, down) }
+	}
+	un, err := a.d.RegisterKey(s.Hotkey, ptt(true), ptt(false))
+	if err != nil {
+		log.Printf("hotkey: %v", err)
+		a.d.Emit(EventWarning, WarningPayload{Code: "hotkey"})
+		return
+	}
+	a.unhotkey = un
 }
 
 // StartError is Start for the frontend: "" on success, else an error code.
 func (a *App) StartError() string { return errorCode(a.Start()) }
+
+// SetMode saves the speech mode and applies it to a running call.
+func (a *App) SetMode(m settings.SpeechMode) error {
+	s := a.GetSettings()
+	s.SpeechMode = m
+	if err := a.SaveSettings(s); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sess != nil {
+		a.sess.SetMode(m)
+		a.syncHotkey(s)
+	}
+	return nil
+}
+
+// SetVoice saves the voice and reopens only the "me" pipeline of a running call.
+func (a *App) SetVoice(mode settings.VoiceMode, preset string) error {
+	s := a.GetSettings()
+	s.VoiceMode, s.VoicePreset = mode, preset
+	if err := a.SaveSettings(s); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	return sess.SetVoice(translate.Voice{Mode: string(mode), Preset: preset})
+}
+
+// SetPTT lets the UI drive push-to-talk (button held with the mouse).
+func (a *App) SetPTT(down bool) {
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess != nil {
+		sess.SetPTT(down)
+	}
+}
 
 // Stop ends the call. callID is empty until history exists (task 10).
 func (a *App) Stop() (callID string, err error) {
 	a.mu.Lock()
 	sess := a.sess
 	a.sess = nil
+	if a.unhotkey != nil {
+		a.unhotkey()
+		a.unhotkey = nil
+	}
 	a.mu.Unlock()
 	if sess == nil {
 		return "", nil
 	}
 	sess.Stop()
+	a.mu.Lock()
+	a.closePlayer()
+	a.mu.Unlock()
 	return "", nil
 }
 

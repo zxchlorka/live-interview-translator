@@ -21,6 +21,7 @@ const st = {
   startedAt: 0,
   strip: false, pinned: true, alpha: 1,
   level: { them: 0, me: 0 },
+  meStatus: '', meErr: '', ptt: false, warnings: [],
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -191,15 +192,33 @@ function lineView(l, age) {
   const primary = l.translated || l.original
   const secondary = l.translated ? l.original : ''
   if (l.speaker === 'me') {
-    const tag = st.settings.speechMode === 'prompter' ? '' : ''
-    return `<div class="msg me${old}${partial}"><div class="msg-who"><span>${esc(t('me'))}</span>${tag}</div>
-      <div class="msg-primary">${esc(primary)}</div><div class="msg-secondary">${esc(secondary)}</div></div>`
+    const tag = st.settings.speechMode === 'prompter' ? t('tagRead') : (l.final ? t('tagSent') : t('tagSending'))
+    const big = st.settings.speechMode === 'prompter' ? ' style="font-size:18px;font-weight:600"' : ''
+    return `<div class="msg me${old}${partial}"><div class="msg-who"><span>${esc(t('me'))}</span><span>· ${esc(tag)}</span></div>
+      <div class="msg-primary"${big}>${esc(primary)}</div><div class="msg-secondary">${esc(secondary)}</div></div>`
   }
   return `<div class="msg${old}${partial}"><div class="msg-who"><span>${esc(t('them'))}</span></div>
     <div class="msg-primary">${esc(primary)}</div><div class="msg-secondary">${esc(secondary)}</div></div>`
 }
 
+function speaking() {
+  const m = st.settings.speechMode
+  if (m === 'prompter' || st.meStatus === 'error') return false
+  return (m === 'always' || st.ptt) && st.level.me > 0.02
+}
+
+function voiceSelect() {
+  const s = st.settings
+  return `<select class="select" style="height:32px;width:auto;font-size:12.5px;padding:0 6px" aria-label="${esc(t('voice'))}" data-change="livevoice">
+    <option value="echo" ${s.voiceMode === 'echo' ? 'selected' : ''}>${esc(t('voiceEcho'))}</option>
+    ${VOICES.map((v) => `<option value="${v}" ${s.voiceMode === 'preset' && s.voicePreset === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+  </select>`
+}
+
 function modeHint() {
+  if (speaking()) {
+    return `<div class="mode-hint" style="height:32px;padding:0 12px 0 10px;border-radius:16px;background:var(--accent);color:var(--on-accent);font-weight:600">${ICON.mic}<span>${esc(t('toCallLang', { lang: st.settings.theirLang.toUpperCase() }))}</span></div>`
+  }
   const m = st.settings.speechMode
   if (m === 'hotkey') return `<div class="mode-hint">${ICON.mic}<span>${esc(t('hintHold'))}</span><span class="kbd">${esc(hotkeyLabel(st.settings.hotkey))}</span><span>${esc(t('hintSpeak'))}</span></div>`
   if (m === 'prompter') return `<div class="mode-hint">${ICON.eye}<span>${esc(t('hintPrompter'))}</span></div>`
@@ -214,6 +233,8 @@ function viewLive() {
   if (st.status === 'reconnecting') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerReconnecting'))}</span></div>`
   else if (st.status === 'offline') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerOffline'))}</span></div>`
   else if (st.status === 'error') banner = `<div class="banner error">${ICON.warn}<span>${esc(errText(st.statusErr))}</span></div>`
+  if (st.meStatus === 'error') banner += `<div class="banner error">${ICON.warn}<span>${esc(t('meStopped', { err: errText(st.meErr) }))}</span></div>`
+  for (const w of st.warnings) banner += `<div class="banner">${ICON.warn}<span>${esc(t('warn.' + w))}</span></div>`
   return `
     <div class="bar" style="gap:10px;padding-right:6px">
       <span class="dot ${dotCls}"></span><span class="status-label">${esc(label)}</span>
@@ -229,7 +250,8 @@ function viewLive() {
       ${shown.length ? `<div class="feed">${shown.map((l, i) => lineView(l, shown.length - 1 - i)).join('')}</div><div class="feed-fade"></div>`
         : `<div class="feed-empty">${esc(t('feedEmpty')).replace('\n', '<br>')}</div>`}
     </div>
-    <div class="live-foot">${modeHint()}<div style="flex:1"></div>
+    <div class="live-foot"><button class="icon-btn" style="width:auto;padding:0 4px;height:36px" data-action="cyclemode" aria-label="${esc(t('howToSpeak'))}">${modeHint()}</button><div style="flex:1"></div>
+      ${voiceSelect()}
       <button class="btn" data-action="stop"><span class="stop-sq"></span>${esc(t('stop'))}</button></div>`
 }
 
@@ -293,12 +315,20 @@ const actions = {
   },
   async mode(el) {
     st.settings.speechMode = el.dataset.value
-    await save()
+    await Go.SetMode(st.settings.speechMode)
+    render()
+  },
+  async cyclemode() {
+    const order = ['always', 'hotkey', 'prompter']
+    st.settings.speechMode = order[(order.indexOf(st.settings.speechMode) + 1) % order.length]
+    st.warnings = st.warnings.filter((w) => w !== 'hotkey')
+    await Go.SetMode(st.settings.speechMode)
     render()
   },
   async start() {
     st.starting = true; st.startErr = ''; render()
     st.lines = []; st.status = 'connecting'; st.statusErr = ''
+    st.meStatus = ''; st.meErr = ''; st.ptt = false; st.warnings = []
     const err = await Go.StartError()
     st.starting = false
     if (err) { st.startErr = err; return render() }
@@ -335,6 +365,10 @@ const actions = {
 }
 
 const changes = {
+  async livevoice(v) {
+    changes.voice(v)
+    await Go.SetVoice(st.settings.voiceMode, st.settings.voicePreset)
+  },
   mic(v) { st.settings.micId = v },
   src(v) { st.settings.sourceId = v },
   mylang(v) { st.settings.myLang = v },
@@ -371,11 +405,20 @@ EventsOn('line', (l) => {
   if (st.view === 'live') render()
 })
 EventsOn('status', (p) => {
-  st.status = p.status
-  st.statusErr = p.error || ''
+  if (p.speaker === 'me') { st.meStatus = p.status; st.meErr = p.error || '' }
+  else { st.status = p.status; st.statusErr = p.error || '' }
   if (st.view === 'live') render()
 })
-EventsOn('level', (p) => { st.level = p })
+EventsOn('level', (p) => {
+  const was = speaking()
+  st.level = p
+  if (st.view === 'live' && !st.strip && was !== speaking()) render()
+})
+EventsOn('ptt', (down) => { st.ptt = down; if (st.view === 'live') render() })
+EventsOn('warning', (p) => {
+  if (!st.warnings.includes(p.code)) st.warnings.push(p.code)
+  if (st.view === 'live') render()
+})
 
 setInterval(() => {
   const el = document.getElementById('timer')

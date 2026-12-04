@@ -34,6 +34,18 @@ export function SetAPIKey(arg1, arg2) {
   return window['go']['app']['App']['SetAPIKey'](arg1, arg2);
 }
 
+export function SetMode(arg1) {
+  return window['go']['app']['App']['SetMode'](arg1);
+}
+
+export function SetPTT(arg1) {
+  return window['go']['app']['App']['SetPTT'](arg1);
+}
+
+export function SetVoice(arg1, arg2) {
+  return window['go']['app']['App']['SetVoice'](arg1, arg2);
+}
+
 export function SourcesError() {
   return window['go']['app']['App']['SourcesError']();
 }

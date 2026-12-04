@@ -43,7 +43,7 @@ func (p *pipeline) reconnect(ctx context.Context) (translate.Session, error) {
 		case <-ctx.Done():
 			return nil, nil
 		}
-		sess, err := p.s.d.Translator.Open(ctx, p.cfg)
+		sess, err := p.s.d.Translator.Open(ctx, p.config())
 		if err == nil {
 			return sess, nil
 		}

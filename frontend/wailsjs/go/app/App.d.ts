@@ -19,6 +19,12 @@ export function SaveSettings(arg1:settings.Settings):Promise<void>;
 
 export function SetAPIKey(arg1:string,arg2:string):Promise<void>;
 
+export function SetMode(arg1:settings.SpeechMode):Promise<void>;
+
+export function SetPTT(arg1:boolean):Promise<void>;
+
+export function SetVoice(arg1:settings.VoiceMode,arg2:string):Promise<void>;
+
 export function SourcesError():Promise<string>;
 
 export function Start():Promise<void>;

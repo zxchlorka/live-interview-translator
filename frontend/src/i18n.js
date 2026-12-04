@@ -42,6 +42,9 @@ const ru = {
   'err.permission': 'Нет доступа к звуку. Разреши «Запись экрана и системного звука» и «Микрофон» в Системных настройках → Конфиденциальность и безопасность, потом перезапусти приложение.',
   'err.no_key': 'Сначала добавь ключ.',
   'err.empty': 'Вставь ключ.',
+  'warn.hotkey': 'Хоткей не работает: разреши приложению «Универсальный доступ» в Системных настройках → Конфиденциальность и безопасность.',
+  meStopped: 'Перевод твоей речи остановлен: {err}',
+  toCallLang: 'В звонок · {lang}', tagSent: 'ушло в звонок', tagSending: 'идёт в звонок', tagRead: 'прочитай вслух',
 }
 
 const en = {
@@ -82,6 +85,9 @@ const en = {
   'err.permission': 'No access to audio. Allow “Screen & System Audio Recording” and “Microphone” in System Settings → Privacy & Security, then restart the app.',
   'err.no_key': 'Add a key first.',
   'err.empty': 'Paste a key.',
+  'warn.hotkey': 'The hotkey does not work: allow the app in System Settings → Privacy & Security → Accessibility.',
+  meStopped: 'Translation of your speech stopped: {err}',
+  toCallLang: 'Into the call · {lang}', tagSent: 'sent to the call', tagSending: 'going to the call', tagRead: 'read it aloud',
 }
 
 const dicts = { ru, en }
