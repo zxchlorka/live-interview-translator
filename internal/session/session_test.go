@@ -276,6 +276,8 @@ func TestNoAudioRetention(t *testing.T) {
 	for i := 0; i < 10000; i++ {
 		r.sys.Push(make([]int16, audio.FrameSamples))
 	}
+	// Every offline frame has reached the pipeline (and must be dropped there).
+	waitFor(t, "offline frames consumed", func() bool { return r.sys.Pending() == 0 })
 	mu.Lock()
 	allow = true
 	mu.Unlock()

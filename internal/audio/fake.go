@@ -15,6 +15,9 @@ type FakeCapture struct {
 
 func NewFakeCapture() *FakeCapture { return &FakeCapture{ch: make(chan []int16, 1024)} }
 
+// Pending is the number of pushed frames the consumer has not read yet.
+func (f *FakeCapture) Pending() int { return len(f.ch) }
+
 func (f *FakeCapture) Start(context.Context) (<-chan []int16, error) {
 	if f.StartErr != nil {
 		return nil, f.StartErr
