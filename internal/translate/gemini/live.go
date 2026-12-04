@@ -32,7 +32,14 @@ var (
 	pingTimeout      = 5 * time.Second
 	handshakeTimeout = 10 * time.Second
 	writeTimeout     = 5 * time.Second
+	// Live translate streams continuously and sends no turnComplete (seen on
+	// the real API), so a pause in transcription closes the phrase.
+	phraseGap = 1200 * time.Millisecond
 )
+
+// lateTranslation: how many gaps to wait for a translation that has not
+// started yet before closing the phrase without it.
+const lateTranslation = 3
 
 type Live struct {
 	apiKey, model string
@@ -107,7 +114,7 @@ func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session,
 		return nil, fmt.Errorf("gemini: expected setupComplete")
 	}
 	sctx, cancel := context.WithCancel(context.Background())
-	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
+	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, gap: phraseGap, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
 	go s.readLoop()
 	go s.pingLoop(pingEvery, pingTimeout)
 	return s, nil
@@ -135,12 +142,18 @@ func (s *session) pingLoop(every, timeout time.Duration) {
 }
 
 func setupMessage(model string, c translate.Config) map[string]any {
+	// Subtitles only need text: TEXT skips the synthesized speech, the most
+	// expensive part of the output (checked on the real API).
+	mod := "TEXT"
+	if c.ReturnAudio {
+		mod = "AUDIO"
+	}
 	gen := map[string]any{
-		"responseModalities": []string{"AUDIO"},
+		"responseModalities": []string{mod},
 		"translationConfig":  map[string]any{"targetLanguageCode": c.TargetLang},
 	}
 	// No speechConfig = instant voice replication ("echo").
-	if c.Voice.Mode == "preset" && c.Voice.Preset != "" {
+	if c.ReturnAudio && c.Voice.Mode == "preset" && c.Voice.Preset != "" {
 		gen["speechConfig"] = map[string]any{"voiceConfig": map[string]any{
 			"prebuiltVoiceConfig": map[string]any{"voiceName": c.Voice.Preset},
 		}}
@@ -180,6 +193,7 @@ type session struct {
 	wmu    sync.Mutex
 
 	writeTimeout time.Duration
+	gap          time.Duration
 
 	// Transcripts arrive as deltas; a turn boundary finalizes them.
 	// ponytail: delta-vs-cumulative is undocumented, confirm on the spike.
@@ -226,9 +240,45 @@ func (s *session) emit(ev translate.Event) bool {
 
 func (s *session) readLoop() {
 	defer close(s.events)
+	msgs := make(chan serverMsg)
+	errc := make(chan error, 1)
+	go func() {
+		for {
+			var m serverMsg
+			if err := readJSON(s.ctx, s.conn, &m); err != nil {
+				errc <- err
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-s.ctx.Done():
+				return
+			}
+		}
+	}()
+	idle := time.NewTimer(time.Hour)
+	idle.Stop()
+	waited := 0 // gaps passed with source text but no translation yet
 	for {
-		var m serverMsg
-		if err := readJSON(s.ctx, s.conn, &m); err != nil {
+		select {
+		case m := <-msgs:
+			if !s.handle(m) {
+				return
+			}
+			if hasText(m) {
+				idle.Reset(s.gap)
+				waited = 0
+			}
+		case <-idle.C:
+			if s.dst.Len() == 0 && waited < lateTranslation {
+				waited++
+				idle.Reset(s.gap)
+				continue
+			}
+			if !s.finalize() {
+				return
+			}
+		case err := <-errc:
 			if s.ctx.Err() != nil {
 				return
 			}
@@ -237,11 +287,18 @@ func (s *session) readLoop() {
 			}
 			s.emit(translate.Event{Kind: translate.EvClosed})
 			return
-		}
-		if !s.handle(m) {
+		case <-s.ctx.Done():
 			return
 		}
 	}
+}
+
+// hasText: new transcription arrived. Metadata and audio keep flowing after
+// the speaker stops, so only text means "still speaking".
+func hasText(m serverMsg) bool {
+	sc := m.ServerContent
+	return sc != nil && ((sc.InputTranscription != nil && sc.InputTranscription.Text != "") ||
+		(sc.OutputTranscription != nil && sc.OutputTranscription.Text != ""))
 }
 
 func (s *session) handle(m serverMsg) bool {

@@ -270,3 +270,25 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+// Subtitles need no synthesized speech: asking for TEXT cuts the costly
+// audio output (verified on the real API: 0 audio messages, text transcripts).
+func TestSubtitlesAskForTextOnly(t *testing.T) {
+	fs, l := newFakeServer(t, nil)
+	open(t, l, translate.Config{TargetLang: "ru", Voice: translate.Voice{Mode: "preset", Preset: "Kore"}})
+	m := <-fs.setup
+	mods, _ := dig(m, "setup", "generationConfig", "responseModalities").([]any)
+	if len(mods) != 1 || mods[0] != "TEXT" {
+		t.Errorf("responseModalities = %v, want [TEXT]", mods)
+	}
+	if dig(m, "setup", "generationConfig", "speechConfig") != nil {
+		t.Error("text-only session must not configure a voice")
+	}
+
+	fs2, l2 := newFakeServer(t, nil)
+	open(t, l2, translate.Config{TargetLang: "en", ReturnAudio: true})
+	mods2, _ := dig(<-fs2.setup, "setup", "generationConfig", "responseModalities").([]any)
+	if len(mods2) != 1 || mods2[0] != "AUDIO" {
+		t.Errorf("voice session modalities = %v, want [AUDIO]", mods2)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/zxchlorka/live-interview-translator/internal/audio"
+	"github.com/zxchlorka/live-interview-translator/internal/keystore"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 	"github.com/zxchlorka/live-interview-translator/internal/translate/gemini"
 )
@@ -31,14 +32,20 @@ func main() {
 	out := flag.String("out", "BlackHole 2ch", "output device name (substring) for your translated voice")
 	voice := flag.String("voice", "Kore", "preset voice; empty = echo your voice")
 	noSystem := flag.Bool("nosystem", false, "skip the system-audio pipeline")
+	dur := flag.Duration("dur", 3*time.Minute, "stop after this long")
 	flag.Parse()
 
 	key := os.Getenv("GEMINI_API_KEY")
 	if key == "" {
-		log.Fatal("set GEMINI_API_KEY")
+		var err error
+		if key, err = keystore.Get("gemini"); err != nil {
+			log.Fatalf("no key: set GEMINI_API_KEY or save one in the app (%v)", err)
+		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	ctx, cancelDur := context.WithTimeout(ctx, *dur)
+	defer cancelDur()
 	tr := gemini.New(key, *model)
 	if err := tr.Validate(ctx); err != nil {
 		log.Fatalf("key: %v", err)
@@ -144,7 +151,7 @@ func main() {
 		}()
 	}
 
-	fmt.Println("speaking... Ctrl+C to stop")
+	fmt.Printf("speaking for %v... Ctrl+C to stop early\n", *dur)
 	<-ctx.Done()
 	mu.Lock()
 	defer mu.Unlock()

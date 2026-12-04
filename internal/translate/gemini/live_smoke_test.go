@@ -11,20 +11,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zxchlorka/live-interview-translator/internal/keystore"
 	"github.com/zxchlorka/live-interview-translator/internal/translate"
 )
 
-// TestLiveSmoke sends synthesized English speech to the real API and expects
-// a Russian translation. Run: GEMINI_API_KEY=... go test -tags live ./internal/translate/gemini -run TestLiveSmoke -v
-func TestLiveSmoke(t *testing.T) {
-	key := os.Getenv("GEMINI_API_KEY")
+// liveKey: GEMINI_API_KEY, else the key the app saved in the keychain.
+func liveKey(t *testing.T) (key, model string) {
+	key = os.Getenv("GEMINI_API_KEY")
 	if key == "" {
-		t.Skip("GEMINI_API_KEY not set")
+		var err error
+		if key, err = keystore.Get("gemini"); err != nil {
+			t.Skipf("no key: set GEMINI_API_KEY or save one in the app (%v)", err)
+		}
 	}
-	model := os.Getenv("GEMINI_MODEL")
+	model = os.Getenv("GEMINI_MODEL")
 	if model == "" {
 		model = "gemini-4-live-translate"
 	}
+	return key, model
+}
+
+// speech is synthesized English, 16 kHz mono, followed by 2 s of silence.
+func speech(t *testing.T) []int16 {
 	wav := filepath.Join(t.TempDir(), "in.wav")
 	if err := exec.Command("say", "-o", wav, "--data-format=LEI16@16000",
 		"Tell me about your experience with distributed systems.").Run(); err != nil {
@@ -39,8 +47,23 @@ func TestLiveSmoke(t *testing.T) {
 	for i := range pcm {
 		pcm[i] = int16(binary.LittleEndian.Uint16(raw[2*i:]))
 	}
-	pcm = append(pcm, make([]int16, 16000*2)...) // 2 s of silence to close the phrase
+	return append(pcm, make([]int16, 16000*2)...) // 2 s of silence to close the phrase
+}
 
+func sendRealtime(s translate.Session, pcm []int16) {
+	for i := 0; i+1600 <= len(pcm); i += 1600 { // 100 ms chunks, real time
+		if s.Send(pcm[i:i+1600]) != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// TestLiveSmoke sends synthesized English speech to the real API and expects
+// a Russian translation. Run: go test -tags live ./internal/translate/gemini -run TestLive -v
+func TestLiveSmoke(t *testing.T) {
+	key, model := liveKey(t)
+	pcm := speech(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	tr := New(key, model)
@@ -54,16 +77,19 @@ func TestLiveSmoke(t *testing.T) {
 	defer s.Close()
 
 	start := time.Now()
-	go func() {
-		for i := 0; i+1600 <= len(pcm); i += 1600 { // 100 ms chunks, real time
-			if s.Send(pcm[i:i+1600]) != nil {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
+	go sendRealtime(s, pcm)
 	var audio int
-	for ev := range s.Events() {
+	for {
+		var ev translate.Event
+		select {
+		case <-ctx.Done():
+			t.Fatal("no final translation within 60 s")
+		case e, ok := <-s.Events():
+			if !ok {
+				t.Fatal("session ended without a final translation")
+			}
+			ev = e
+		}
 		switch ev.Kind {
 		case translate.EvAudio:
 			if audio == 0 {
@@ -73,7 +99,7 @@ func TestLiveSmoke(t *testing.T) {
 		case translate.EvSourcePartial, translate.EvTargetPartial:
 			t.Logf("%v partial: %q", ev.Kind, ev.Text)
 		case translate.EvSourceFinal:
-			t.Logf("source final: %q", ev.Text)
+			t.Logf("source final after %v: %q", time.Since(start), ev.Text)
 		case translate.EvTargetFinal:
 			t.Logf("target final: %q (audio %d samples)", ev.Text, audio)
 			if ev.Text == "" || audio == 0 {
@@ -84,5 +110,42 @@ func TestLiveSmoke(t *testing.T) {
 			t.Fatalf("error: %v", ev.Err)
 		}
 	}
-	t.Fatal("session ended without a final translation")
+}
+
+// TestLiveSubtitles: a text-only session (as for the other side's speech)
+// gets a final translation and no audio.
+func TestLiveSubtitles(t *testing.T) {
+	key, model := liveKey(t)
+	pcm := speech(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s, err := New(key, model).Open(ctx, translate.Config{TargetLang: "ru"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	start := time.Now()
+	go sendRealtime(s, pcm)
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("no final translation within 60 s")
+		case ev, ok := <-s.Events():
+			if !ok {
+				t.Fatal("session ended")
+			}
+			switch ev.Kind {
+			case translate.EvAudio:
+				t.Fatal("text-only session returned audio")
+			case translate.EvError:
+				t.Fatalf("error: %v", ev.Err)
+			case translate.EvTargetFinal:
+				t.Logf("target final after %v: %q", time.Since(start), ev.Text)
+				if ev.Text == "" {
+					t.Fatal("empty translation")
+				}
+				return
+			}
+		}
+	}
 }
