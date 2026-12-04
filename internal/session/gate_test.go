@@ -63,17 +63,24 @@ func TestSpeechStartSendsPreRoll(t *testing.T) {
 	}
 }
 
-// Short pauses inside a phrase and its tail still go out, then the gate closes.
-func TestSpeechTailThenClose(t *testing.T) {
+// Short pauses inside a phrase and its tail still go out. Then digital
+// silence: the model holds the last words until it hears what follows, and
+// without it the end of every phrase waited for the next one (real call).
+func TestSpeechTailFlushThenClose(t *testing.T) {
 	g := NewGate(settings.SpeechAlways)
 	g.Pass(voice())
 	for i := 0; i < tailFrames; i++ {
-		if out := g.Pass(hush()); len(out) != 1 {
-			t.Fatalf("tail frame %d not sent", i)
+		if out := g.Pass(hush()); len(out) != 1 || out[0][0] != 30 {
+			t.Fatalf("tail frame %d not sent as is", i)
+		}
+	}
+	for i := 0; i < flushFrames; i++ {
+		if out := g.Pass(hush()); len(out) != 1 || !isSilent(out[0]) {
+			t.Fatalf("flush frame %d: want digital silence", i)
 		}
 	}
 	if out := g.Pass(hush()); len(out) != 0 {
-		t.Fatal("gate must close after the tail")
+		t.Fatal("gate must close after the flush")
 	}
 	if out := g.Pass(voice()); len(out) == 0 {
 		t.Fatal("gate must reopen on speech")
@@ -96,20 +103,25 @@ func TestHotkeyPassesWhenDown(t *testing.T) {
 	}
 }
 
+func TestFlushIsLongEnough(t *testing.T) {
+	if flushFrames*audio.FrameSamples < audio.SampleRate { // < 1 s
+		t.Fatalf("flush %d frames: the model needs ~1.5 s of silence to finish a phrase", flushFrames)
+	}
+}
+
 func TestHotkeyReleaseFlush(t *testing.T) {
 	g := NewGate(settings.SpeechHotkey)
 	g.SetPTT(true)
 	g.Pass(voice())
 	g.SetPTT(false)
-	flush := 300 * audio.SampleRate / 1000 / audio.FrameSamples // 15 frames
-	for i := 0; i < flush; i++ {
+	for i := 0; i < flushFrames; i++ {
 		out := g.Pass(voice())
 		if len(out) != 1 || !isSilent(out[0]) {
 			t.Fatalf("flush frame %d: %d frames", i, len(out))
 		}
 	}
 	if out := g.Pass(voice()); len(out) != 0 {
-		t.Fatal("gate must close after 300 ms of silence")
+		t.Fatal("gate must close after the flush")
 	}
 }
 
@@ -121,7 +133,7 @@ func TestPrompterUsesSpeechDetection(t *testing.T) {
 	if g.WantAudioOut() {
 		t.Fatal("prompter must not want audio out")
 	}
-	for i := 0; i < tailFrames; i++ {
+	for i := 0; i < tailFrames+flushFrames; i++ {
 		g.Pass(hush())
 	}
 	if out := g.Pass(hush()); len(out) != 0 {

@@ -7,9 +7,10 @@ import (
 	"github.com/zxchlorka/live-interview-translator/internal/settings"
 )
 
-// flushFrames of silence follow a push-to-talk release so the model hears the
-// end of the phrase and finishes translating it (300 ms).
-const flushFrames = 300 * audio.SampleRate / 1000 / audio.FrameSamples
+// flushFrames of digital silence follow the end of speech (push-to-talk release
+// or the speech detector's tail). The model holds the last words until it hears
+// what follows: without this the end of each phrase was lost on a real call.
+const flushFrames = 1500 * audio.SampleRate / 1000 / audio.FrameSamples
 
 // Speech detection for "always" and "prompter": the model invents text on
 // silence and room noise, so only speech goes out.
@@ -69,7 +70,7 @@ func (g *Gate) Pass(frame []int16) [][]int16 {
 func (g *Gate) detect(frame []int16) [][]int16 {
 	if audio.RMS(frame) >= speechLevel {
 		out := append(g.pre, frame)
-		g.pre, g.tail = nil, tailFrames
+		g.pre, g.tail, g.flush = nil, tailFrames, flushFrames
 		return out
 	}
 	if g.tail > 0 {
@@ -79,6 +80,10 @@ func (g *Gate) detect(frame []int16) [][]int16 {
 	g.pre = append(g.pre, append([]int16(nil), frame...))
 	if len(g.pre) > preRollFrames {
 		g.pre = g.pre[1:]
+	}
+	if g.flush > 0 {
+		g.flush--
+		return [][]int16{make([]int16, len(frame))}
 	}
 	return nil
 }

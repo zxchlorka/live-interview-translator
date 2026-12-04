@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,7 @@ type Deps struct {
 	ListInputs    func() ([]audio.Device, error)
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
+	AskKeyAccess  func() // macOS: the Accessibility prompt; adds the app to the list
 	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
 	Store             *store.Store // nil: no history
 	NewTextModel      func(provider, key, model string) review.TextModel
@@ -54,6 +57,8 @@ type App struct {
 	sess     *session.Session
 	player   audio.Player
 	unhotkey func()
+	hkGen    int  // bumped on every hotkey change: stale retries stop
+	hkAsked  bool // the Accessibility prompt was shown in this run
 	fallback *audio.Fallback
 	callID   string
 	lvl      *levels
@@ -91,6 +96,7 @@ func realDeps(st *store.Store, dir string, emit func(string, any)) Deps {
 		ListInputs:        audio.ListInputs,
 		ListOutputs:       audio.ListOutputs,
 		RegisterKey:       hotkey.Register,
+		AskKeyAccess:      hotkey.AskAccess,
 		DefaultMic:        audio.SystemDefaultMic{},
 		DetectVirtualMic:  vdevice.Detect,
 		InstallVirtualMic: vdevice.Install,
@@ -356,9 +362,14 @@ func (a *App) closePlayer() {
 	}
 }
 
+// hotkeyRetry: how often a failed hotkey is registered again, so it starts
+// working once the user grants Accessibility, without a restart.
+var hotkeyRetry = 2 * time.Second
+
 // syncHotkey registers push-to-talk in hotkey mode and drops it otherwise.
 // Called with a.mu held.
 func (a *App) syncHotkey(s settings.Settings) {
+	a.hkGen++
 	if a.unhotkey != nil {
 		a.unhotkey()
 		a.unhotkey = nil
@@ -366,17 +377,55 @@ func (a *App) syncHotkey(s settings.Settings) {
 	if a.sess == nil || s.SpeechMode != settings.SpeechHotkey || a.d.RegisterKey == nil {
 		return
 	}
+	err := a.tryHotkey(s.Hotkey)
+	if err == nil {
+		return
+	}
+	log.Printf("hotkey: %v", err)
+	a.d.Emit(EventWarning, WarningPayload{Code: "hotkey"})
+	if !a.hkAsked && a.d.AskKeyAccess != nil {
+		a.hkAsked = true
+		a.d.AskKeyAccess()
+	}
+	gen, spec := a.hkGen, s.Hotkey
+	go func() {
+		t := time.NewTicker(hotkeyRetry)
+		defer t.Stop()
+		for range t.C {
+			a.mu.Lock()
+			if a.hkGen != gen {
+				a.mu.Unlock()
+				return
+			}
+			err := a.tryHotkey(spec)
+			a.mu.Unlock()
+			if err == nil {
+				a.d.Emit(EventWarning, WarningPayload{Code: "hotkey_ok"})
+				return
+			}
+		}
+	}()
+}
+
+// tryHotkey registers the key for the current call. Called with a.mu held.
+func (a *App) tryHotkey(spec string) error {
 	sess := a.sess
 	ptt := func(down bool) func() {
 		return func() { sess.SetPTT(down); a.d.Emit(EventPTT, down) }
 	}
-	un, err := a.d.RegisterKey(s.Hotkey, ptt(true), ptt(false))
+	un, err := a.d.RegisterKey(spec, ptt(true), ptt(false))
 	if err != nil {
-		log.Printf("hotkey: %v", err)
-		a.d.Emit(EventWarning, WarningPayload{Code: "hotkey"})
-		return
+		return err
 	}
 	a.unhotkey = un
+	return nil
+}
+
+// OpenKeyAccess opens System Settings → Privacy & Security → Accessibility.
+func (a *App) OpenKeyAccess() {
+	if goruntime.GOOS == "darwin" {
+		_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Start()
+	}
 }
 
 // StartError is Start for the frontend: "" on success, else an error code.
@@ -432,6 +481,7 @@ func (a *App) Stop() (callID string, err error) {
 	sess, player, fallback := a.sess, a.player, a.fallback
 	callID = a.callID
 	a.sess, a.player, a.fallback, a.callID = nil, nil, nil, ""
+	a.hkGen++
 	if a.unhotkey != nil {
 		a.unhotkey()
 		a.unhotkey = nil

@@ -149,3 +149,44 @@ func TestLiveSubtitles(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveTailSilence: the model translates the last words only after it hears
+// silence. Speech cut right at the end (as the speech detector did) loses them.
+func TestLiveTailSilence(t *testing.T) {
+	key, model := liveKey(t)
+	full := speech(t)
+	voice := full[:len(full)-16000*2]
+	for _, c := range []struct {
+		name    string
+		silence int
+	}{{"no silence", 0}, {"1.5 s silence", 24000}} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			s, err := New(key, model).Open(ctx, translate.Config{TargetLang: "ru"})
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer s.Close()
+			go sendRealtime(s, append(append([]int16(nil), voice...), make([]int16, c.silence)...))
+			var src, dst string
+			for {
+				select {
+				case <-ctx.Done():
+					t.Logf("RESULT %s: source %q | target %q", c.name, src, dst)
+					return
+				case ev, ok := <-s.Events():
+					if !ok {
+						return
+					}
+					switch ev.Kind {
+					case translate.EvSourcePartial, translate.EvSourceFinal:
+						src = ev.Text
+					case translate.EvTargetPartial, translate.EvTargetFinal:
+						dst = ev.Text
+					}
+				}
+			}
+		})
+	}
+}

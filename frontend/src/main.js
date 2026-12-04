@@ -325,7 +325,10 @@ function viewLive() {
   else if (st.status === 'offline') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerOffline'))}</span></div>`
   else if (st.status === 'error') banner = `<div class="banner error">${ICON.warn}<span>${esc(errText(st.statusErr))}</span></div>`
   if (st.meStatus === 'error') banner += `<div class="banner error">${ICON.warn}<span>${esc(t('meStopped', { err: errText(st.meErr) }))}</span></div>`
-  for (const w of st.warnings) banner += `<div class="banner">${ICON.warn}<span>${esc(warnText(w))}</span></div>`
+  for (const w of st.warnings) {
+    const btn = w === 'hotkey' && document.body.dataset.os === 'darwin' ? ` <a data-action="keyaccess">${esc(t('openSettings'))}</a>` : ''
+    banner += `<div class="banner">${ICON.warn}<span>${esc(warnText(w))}${btn}</span></div>`
+  }
   return `
     <div class="bar" style="gap:10px;padding-right:6px">
       <span class="dot ${dotCls}"></span><span class="status-label">${esc(label)}</span>
@@ -396,6 +399,7 @@ const actions = {
   async installvmic() { await Go.InstallVirtualMic() },
   async recheck() { await loadDevices(); render() },
   async getkey() { BrowserOpenURL('https://aistudio.google.com/apikey') },
+  async keyaccess() { await Go.OpenKeyAccess() },
   async checkkey() {
     const key = st.keyInput.trim()
     if (!key) { st.keyState = 'empty'; return render() }
@@ -574,7 +578,8 @@ EventsOn('review', async (p) => {
   if (st.view === 'call' && st.call?.id === p.callId) await openCall(p.callId)
 })
 EventsOn('warning', (p) => {
-  if (!st.warnings.includes(p.code)) st.warnings.push(p.code)
+  if (p.code === 'hotkey_ok') st.warnings = st.warnings.filter((w) => w !== 'hotkey')
+  else if (!st.warnings.includes(p.code)) st.warnings.push(p.code)
   if (st.view === 'live') render()
 })
 
