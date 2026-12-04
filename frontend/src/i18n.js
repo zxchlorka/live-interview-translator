@@ -51,6 +51,11 @@ const ru = {
   'warn.no_virtual_mic': 'Виртуальный микрофон не найден: собеседник не услышит перевод твоей речи.',
   'warn.virtual_mic_unused': 'Звонилка пока не слушает {name}. Выбери его микрофоном в настройках звонка.',
   'warn.source_silent': 'В источнике звука тишина уже 15 секунд. Проверь, что звук звонка идёт из выбранного приложения.',
+  hintsLink: 'Как выбрать микрофон в звонилке', hintsTitle: 'Микрофон в звонилке',
+  hintsLead: 'Выбери {mic} микрофоном и выключи шумоподавление: оно режет синтезированный голос.',
+  fallback: 'Сделать виртуальный микрофон системным на время созвона',
+  fallbackHint: 'Для звонилок без выбора микрофона. После «Стоп» вернётся твой микрофон.',
+  allTabs: '{name} — все вкладки',
   toCallLang: 'В звонок · {lang}', tagSent: 'ушло в звонок', tagSending: 'идёт в звонок', tagRead: 'прочитай вслух',
 }
 
@@ -101,6 +106,11 @@ const en = {
   'warn.no_virtual_mic': 'No virtual microphone: the other side won’t hear your translated speech.',
   'warn.virtual_mic_unused': 'Your call app isn’t listening to {name} yet. Pick it as the microphone in the call settings.',
   'warn.source_silent': 'The sound source has been silent for 15 seconds. Check that the call audio comes from the chosen app.',
+  hintsLink: 'How to pick the mic in your call app', hintsTitle: 'Microphone in the call app',
+  hintsLead: 'Pick {mic} as the microphone and turn noise suppression off: it cuts the synthesized voice.',
+  fallback: 'Make the virtual mic the system default during calls',
+  fallbackHint: 'For call apps without a mic choice. Your mic comes back after Stop.',
+  allTabs: '{name} — all tabs',
   toCallLang: 'Into the call · {lang}', tagSent: 'sent to the call', tagSending: 'going to the call', tagRead: 'read it aloud',
 }
 
@@ -108,6 +118,7 @@ const dicts = { ru, en }
 let lang = 'ru'
 
 export function setLang(l) { lang = dicts[l] ? l : 'ru' }
+export function getLang() { return lang }
 
 export function t(key, vars = {}) {
   const s = dicts[lang][key] ?? ru[key] ?? key

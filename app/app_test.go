@@ -193,3 +193,77 @@ func TestSetModePersists(t *testing.T) {
 		t.Fatalf("mode = %q", got)
 	}
 }
+
+type fakeDefaultMic struct {
+	mu sync.Mutex
+	id string
+}
+
+func (f *fakeDefaultMic) Get() (string, error) { f.mu.Lock(); defer f.mu.Unlock(); return f.id, nil }
+func (f *fakeDefaultMic) Set(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.id = id
+	return nil
+}
+
+func fallbackApp(t *testing.T, tr *fake.Fake, dm *fakeDefaultMic, micID *string) *App {
+	t.Helper()
+	keyring.MockInit()
+	if err := keystore.Set("gemini", "k"); err != nil {
+		t.Fatal(err)
+	}
+	a := NewWithDeps(Deps{
+		SettingsDir:   t.TempDir(),
+		NewTranslator: func(string, string, string) (translate.Translator, error) { return tr, nil },
+		NewSystem:     func(string) (audio.Capture, error) { return audio.NewFakeCapture(), nil },
+		NewMic: func(id string) (audio.Capture, error) {
+			*micID = id
+			return audio.NewFakeCapture(), nil
+		},
+		NewPlayer:   func(string, int) (audio.Player, error) { return audio.NewFakePlayer(playerRate), nil },
+		ListOutputs: func() ([]audio.Device, error) { return []audio.Device{{ID: "bh", Name: "BlackHole 2ch"}}, nil },
+		DefaultMic:  dm,
+		Emit:        func(string, any) {},
+	})
+	s := a.GetSettings()
+	s.DefaultMicFallback = true
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Stop() })
+	return a
+}
+
+func TestFallbackRestoresOnStartError(t *testing.T) {
+	tr := fake.New()
+	tr.OpenErr = func(int) error { return translate.ErrAuth }
+	dm := &fakeDefaultMic{id: "builtin"}
+	var micID string
+	a := fallbackApp(t, tr, dm, &micID)
+	if err := a.Start(); err == nil {
+		t.Fatal("Start succeeded")
+	}
+	if id, _ := dm.Get(); id != "builtin" {
+		t.Fatalf("default mic after failed start = %q, want builtin", id)
+	}
+}
+
+func TestFallbackSwapsAndRestores(t *testing.T) {
+	dm := &fakeDefaultMic{id: "builtin"}
+	var micID string
+	a := fallbackApp(t, fake.New(), dm, &micID)
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := dm.Get(); id != "bh" {
+		t.Fatalf("default mic during call = %q, want the cable", id)
+	}
+	if micID != "builtin" {
+		t.Fatalf("mic captured from %q: must be the real mic, never the cable", micID)
+	}
+	a.Stop()
+	if id, _ := dm.Get(); id != "builtin" {
+		t.Fatalf("default mic after stop = %q", id)
+	}
+}

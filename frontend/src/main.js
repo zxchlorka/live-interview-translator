@@ -1,5 +1,6 @@
 import './style.css'
-import { t, errText, setLang, LANGS, VOICES, langName, hotkeyLabel } from './i18n.js'
+import { t, errText, setLang, getLang, LANGS, VOICES, langName, hotkeyLabel } from './i18n.js'
+import { HINTS, isBrowser } from './hints.js'
 import * as Go from '../wailsjs/go/app/App.js'
 import {
   EventsOn, Environment, WindowSetSize, WindowSetAlwaysOnTop, BrowserOpenURL,
@@ -44,7 +45,7 @@ const ICON = {
 // ---------- views ----------
 
 function render() {
-  const v = { onboarding: viewOnboarding, home: viewHome, live: st.strip ? viewStrip : viewLive }[st.view]
+  const v = { onboarding: viewOnboarding, home: viewHome, hints: viewHints, live: st.strip ? viewStrip : viewLive }[st.view]
   root.innerHTML = v ? v() : ''
 }
 
@@ -61,10 +62,30 @@ function modeSegment() {
   </div>`
 }
 
+function sourceLabel(x) {
+  if (!x.ID) return t('allSound')
+  return t('appSound', { name: isBrowser(x.ID) ? t('allTabs', { name: x.Name }) : x.Name })
+}
+
 function sourceName(id) {
-  if (!id) return t('allSound')
-  const s = st.sources.find((x) => x.ID === id)
-  return t('appSound', { name: s ? s.Name : id })
+  return sourceLabel(st.sources.find((x) => x.ID === id) || { ID: id, Name: id })
+}
+
+function viewHints() {
+  const mic = st.vmic || 'BlackHole 2ch'
+  const items = HINTS.map((h) => `<details class="rows" style="padding:0 16px"><summary class="row" style="border:0;cursor:pointer;font-weight:500">${esc(h.name)}</summary>
+    <div style="padding:0 0 14px;font-size:13.5px;line-height:1.5;display:flex;flex-direction:column;gap:6px">
+    ${(h[getLang()] || h.ru).map((p) => `<span>${esc(p.replaceAll('{mic}', mic))}</span>`).join('')}</div></details>`).join('')
+  return `
+    <div class="bar"><div class="bar-title">${esc(t('hintsTitle'))}</div><div style="width:32px"></div></div>
+    <div class="page"><div class="main" style="gap:10px">
+      <p class="lead" style="margin:0 0 8px">${esc(t('hintsLead', { mic }))}</p>
+      ${items}
+      <label style="display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13.5px;line-height:1.45">
+        <input type="checkbox" data-change="fallback" ${st.settings.defaultMicFallback ? 'checked' : ''} style="margin-top:3px">
+        <span>${esc(t('fallback'))}<br><span class="muted">${esc(t('fallbackHint'))}</span></span></label>
+    </div></div>
+    <div class="foot"><button class="btn" data-action="hintsback">${esc(t('back'))}</button><span></span></div>`
 }
 
 function micName(id) {
@@ -108,12 +129,13 @@ function viewOnboarding() {
           <label for="src">${esc(t('theirSound'))}</label>
           <select class="select" id="src" data-change="src">
             ${(st.sources.length ? st.sources : [{ ID: '', Name: '' }]).map((x) =>
-              `<option value="${esc(x.ID)}" ${x.ID === s.sourceId ? 'selected' : ''}>${esc(x.ID ? t('appSound', { name: x.Name }) : t('allSound'))}</option>`).join('')}
+              `<option value="${esc(x.ID)}" ${x.ID === s.sourceId ? 'selected' : ''}>${esc(sourceLabel(x))}</option>`).join('')}
           </select>
         </div>
       </div>
       ${st.sourcesErr ? `<div class="note error">${ICON.warn}<span>${esc(errText(st.sourcesErr))}</span></div>` : ''}
-      <div class="note warn">${ICON.warn}<span>${esc(t('headphones'))}</span></div>`
+      <div class="note warn">${ICON.warn}<span>${esc(t('headphones'))}</span></div>
+      <a data-action="hints" style="font-size:13.5px">${esc(t('hintsLink'))} →</a>`
   } else {
     body = `
       <div><h1>${esc(t('langTitle'))}</h1><p class="lead">${esc(t('langLead'))}</p></div>
@@ -159,7 +181,7 @@ function viewHome() {
           ${row(t('languages'), `${esc(langName(s.myLang))} ⇄ ${esc(langName(s.theirLang))}`, change(3))}
           ${row(t('yourMic'), esc(micName(s.micId)), change(2))}
           ${row(t('theirSound'), esc(sourceName(s.sourceId)), change(2))}
-          ${row(t('toCall'), st.vmic ? `${esc(st.vmic)}<small>${esc(t('pickInCall'))}</small>` : esc(t('vmicMissing')),
+          ${row(t('toCall'), st.vmic ? `${esc(st.vmic)}<small>${esc(t('pickInCall'))} · <a data-action="hints">${esc(t('hintsLink'))}</a></small>` : esc(t('vmicMissing')),
             st.vmic ? `<span class="row-note ok">${ICON.check}${esc(t('found'))}</span>` : change(2))}
         </div>
         <div class="field"><span class="field-label">${esc(t('howToSpeak'))}</span>${modeSegment()}</div>
@@ -302,6 +324,8 @@ function vmicBlock() {
 }
 
 const actions = {
+  async hints() { st.hintsFrom = st.view; st.view = 'hints'; render() },
+  async hintsback() { st.view = st.hintsFrom || 'home'; render() },
   async installvmic() { await Go.InstallVirtualMic() },
   async recheck() { await loadDevices(); render() },
   async getkey() { BrowserOpenURL('https://aistudio.google.com/apikey') },
@@ -388,6 +412,10 @@ const actions = {
 }
 
 const changes = {
+  async fallback(_, el) {
+    st.settings.defaultMicFallback = el.checked
+    await save()
+  },
   async livevoice(v) {
     changes.voice(v)
     await Go.SetVoice(st.settings.voiceMode, st.settings.voicePreset)
@@ -410,7 +438,7 @@ root.addEventListener('click', (e) => {
 })
 root.addEventListener('change', (e) => {
   const el = e.target.closest('[data-change]')
-  if (el) changes[el.dataset.change]?.(el.value)
+  if (el) changes[el.dataset.change]?.(el.value, el)
 })
 root.addEventListener('input', (e) => {
   if (e.target.dataset.input === 'key') { st.keyInput = e.target.value; if (st.keyState && st.keyState !== 'checking') st.keyState = '' }

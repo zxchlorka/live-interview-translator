@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ type Deps struct {
 	ListOutputs   func() ([]audio.Device, error)
 	RegisterKey   func(spec string, onDown, onUp func()) (func(), error)
 	// DetectVirtualMic / InstallVirtualMic: the cable that carries speech into the call.
+	DefaultMic        audio.DefaultMic // nil: no default-mic fallback
 	DetectVirtualMic  func() (vdevice.Status, error)
 	InstallVirtualMic func(ctx context.Context) error
 	Emit              func(event string, data any)
@@ -44,6 +46,7 @@ type App struct {
 	sess     *session.Session
 	player   audio.Player
 	unhotkey func()
+	fallback *audio.Fallback
 	lvl      levels
 }
 
@@ -61,6 +64,7 @@ func New() *App {
 		NewPlayer:         audio.NewPlayer,
 		ListOutputs:       audio.ListOutputs,
 		RegisterKey:       hotkey.Register,
+		DefaultMic:        audio.SystemDefaultMic{},
 		DetectVirtualMic:  vdevice.Detect,
 		InstallVirtualMic: vdevice.Install,
 		Emit: func(event string, data any) {
@@ -83,8 +87,16 @@ func newTranslator(provider, key, model string) (translate.Translator, error) {
 	}
 }
 
-// Startup is called by Wails when the window is ready.
-func (a *App) Startup(ctx context.Context) { a.ctx = ctx }
+// Startup is called by Wails when the window is ready. It undoes a default-mic
+// switch left behind by a crash.
+func (a *App) Startup(ctx context.Context) {
+	a.ctx = ctx
+	if a.d.DefaultMic != nil {
+		if err := audio.RestoreAfterCrash(a.d.DefaultMic, a.markerPath()); err != nil {
+			log.Printf("restore default mic after crash: %v", err)
+		}
+	}
+}
 
 // Shutdown is called by Wails on quit; it stops a running call.
 func (a *App) Shutdown(context.Context) { a.Stop() }
@@ -178,25 +190,67 @@ func (a *App) Start() error {
 		OnMeStatus: a.statusEmitter("me"),
 	}
 	if a.d.NewMic != nil {
-		if mic, err := a.d.NewMic(s.MicID); err == nil {
-			deps.Mic = a.lvl.tap(mic, &a.lvl.me)
-		}
+		micID := s.MicID
 		if id, ok := a.virtualMicID(s); ok {
 			if p, err := a.d.NewPlayer(id, playerRate); err == nil {
 				deps.VirtualMic, deps.VirtualMicRate, a.player = p, playerRate, p
 			} else {
 				log.Printf("virtual mic: %v", err)
 			}
+			if s.DefaultMicFallback && a.d.DefaultMic != nil {
+				micID = a.startFallback(id, micID)
+			}
+		}
+		if micID != fallbackNoMic {
+			if mic, err := a.d.NewMic(micID); err == nil {
+				deps.Mic = a.lvl.tap(mic, &a.lvl.me)
+			}
 		}
 	}
 	sess := session.New(deps, s)
 	if err := sess.Start(context.Background()); err != nil {
 		a.closePlayer()
+		a.restoreFallback()
 		return err
 	}
 	a.sess = sess
 	a.syncHotkey(s)
 	return nil
+}
+
+// fallbackNoMic: the real mic is unknown (the cable already was the default),
+// so the "me" pipeline is skipped rather than capturing the cable itself.
+const fallbackNoMic = "\x00none"
+
+func (a *App) markerPath() string { return filepath.Join(a.d.SettingsDir, "default-mic") }
+
+// startFallback makes the cable the system default input and returns the mic
+// to capture: the chosen one, or the previous default when "system default"
+// was chosen (capturing the new default would capture the cable). a.mu held.
+func (a *App) startFallback(cableID, micID string) string {
+	fb, err := audio.StartFallback(a.d.DefaultMic, a.markerPath(), cableID)
+	if err != nil {
+		log.Printf("default mic fallback: %v", err)
+		return micID
+	}
+	a.fallback = fb
+	if micID != "" {
+		return micID
+	}
+	if fb.Previous() == "" {
+		return fallbackNoMic
+	}
+	return fb.Previous()
+}
+
+func (a *App) restoreFallback() {
+	if a.fallback == nil {
+		return
+	}
+	if err := a.fallback.Restore(); err != nil {
+		log.Printf("restore default mic: %v", err)
+	}
+	a.fallback = nil
 }
 
 func (a *App) statusEmitter(speaker string) func(session.Status, error) {
@@ -313,6 +367,7 @@ func (a *App) Stop() (callID string, err error) {
 	sess.Stop()
 	a.mu.Lock()
 	a.closePlayer()
+	a.restoreFallback()
 	a.mu.Unlock()
 	return "", nil
 }
