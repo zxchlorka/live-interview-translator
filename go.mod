@@ -7,6 +7,7 @@ require (
 	github.com/gen2brain/malgo v0.11.28
 	github.com/wailsapp/wails/v2 v2.17.1
 	github.com/zalando/go-keyring v0.2.8
+	golang.design/x/hotkey v0.6.4
 )
 
 require (
