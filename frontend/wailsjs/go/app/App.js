@@ -50,6 +50,10 @@ export function ListSources() {
   return window['go']['app']['App']['ListSources']();
 }
 
+export function OpenKeyAccess() {
+  return window['go']['app']['App']['OpenKeyAccess']();
+}
+
 export function Preflight() {
   return window['go']['app']['App']['Preflight']();
 }

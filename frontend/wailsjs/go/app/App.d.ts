@@ -29,6 +29,8 @@ export function ListOutputs():Promise<Array<audio.Device>>;
 
 export function ListSources():Promise<Array<audio.Source>>;
 
+export function OpenKeyAccess():Promise<void>;
+
 export function Preflight():Promise<Array<app.Warning>>;
 
 export function RenameCall(arg1:string,arg2:string):Promise<void>;
