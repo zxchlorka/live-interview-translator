@@ -21,7 +21,7 @@ type Fake struct {
 
 func New() *Fake { return &Fake{} }
 
-func (f *Fake) Name() string                     { return "fake" }
+func (f *Fake) Name() string                   { return "fake" }
 func (f *Fake) Validate(context.Context) error { return f.ValidateErr }
 
 func (f *Fake) Open(_ context.Context, c translate.Config) (translate.Session, error) {

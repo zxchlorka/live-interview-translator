@@ -264,4 +264,3 @@ func (p *pipeline) finishLine() {
 	l.Final = true
 	p.s.emit(l)
 }
-
