@@ -1,1 +1,402 @@
-document.querySelector("#app").textContent = "Live Interview Translator";
+import './style.css'
+import { t, errText, setLang, LANGS, VOICES, langName, hotkeyLabel } from './i18n.js'
+import * as Go from '../wailsjs/go/app/App.js'
+import {
+  EventsOn, Environment, WindowSetSize, WindowSetAlwaysOnTop, BrowserOpenURL,
+} from '../wailsjs/runtime/runtime.js'
+
+const root = document.querySelector('#app')
+
+const st = {
+  view: 'loading',     // onboarding | home | live
+  step: 1,             // onboarding step 1..3
+  settings: null,
+  hasKey: false,
+  keyInput: '',
+  keyState: '',        // '' | checking | ok | <error code>
+  inputs: [], sources: [], sourcesErr: '',
+  lines: [],           // ordered; partial lines update in place by id
+  status: 'connecting', statusErr: '',
+  startErr: '', starting: false,
+  startedAt: 0,
+  strip: false, pinned: true, alpha: 1,
+  level: { them: 0, me: 0 },
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+const ICON = {
+  gear: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  drop: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c3 3.6 5.5 6.6 5.5 9.5a5.5 5.5 0 0 1-11 0c0-2.9 2.5-5.9 5.5-9.5z"/><path d="M12 18.5a5.5 5.5 0 0 0 5.5-5.5H12z" fill="currentColor" stroke="none"/></svg>',
+  pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6l-1 5.5 3.5 3.5h-11L10 9z"/><path d="M12 12.5V20.5"/></svg>',
+  collapse: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 14h14"/><path d="M9 9l3-3 3 3"/></svg>',
+  expand: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14"/><path d="M9 15l3 3 3-3"/></svg>',
+  mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>',
+  eye: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  play: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+  refresh: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:1px"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+  warn: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:1px"><path d="M12 4l9 16H3z"/><path d="M12 10v4"/><path d="M12 17.5v.5"/></svg>',
+}
+
+// ---------- views ----------
+
+function render() {
+  const v = { onboarding: viewOnboarding, home: viewHome, live: st.strip ? viewStrip : viewLive }[st.view]
+  root.innerHTML = v ? v() : ''
+}
+
+function langSelect(id, value) {
+  return `<select class="select" id="${id}" data-change="${id}">${LANGS.map(([c, n]) =>
+    `<option value="${c}" ${c === value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+}
+
+function modeSegment() {
+  const m = st.settings.speechMode
+  const opt = (val, label) => `<button role="radio" aria-checked="${m === val}" data-action="mode" data-value="${val}">${esc(label)}</button>`
+  return `<div class="segmented" role="radiogroup" aria-label="${esc(t('howToSpeak'))}">
+    ${opt('always', t('modeAlways'))}${opt('hotkey', t('modeHotkey', { key: hotkeyLabel(st.settings.hotkey) }))}${opt('prompter', t('modePrompter'))}
+  </div>`
+}
+
+function sourceName(id) {
+  if (!id) return t('allSound')
+  const s = st.sources.find((x) => x.ID === id)
+  return t('appSound', { name: s ? s.Name : id })
+}
+
+function micName(id) {
+  if (!id) return t('systemDefault')
+  const d = st.inputs.find((x) => x.ID === id)
+  return d ? d.Name : id
+}
+
+function viewOnboarding() {
+  const s = st.settings
+  const stepCls = (n) => (st.step === n ? 'on' : '')
+  let body = ''
+  if (st.step === 1) {
+    const ks = st.keyState
+    body = `
+      <div><h1>${esc(t('keyTitle'))}</h1><p class="lead">${esc(t('keyLead'))}</p></div>
+      <div class="field"><span class="field-label">${esc(t('provider'))}</span><div class="row-value">Gemini Live Translate</div></div>
+      <div class="field">
+        <label for="key">${esc(t('apiKey'))} · <a data-action="getkey">${esc(t('getKey'))}</a></label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="key" type="password" autocomplete="off" spellcheck="false" data-input="key" value="${esc(st.keyInput)}" placeholder="AIza…">
+          <button class="btn" data-action="checkkey" ${ks === 'checking' ? 'disabled' : ''}>${esc(ks === 'checking' ? t('checking') : t('check'))}</button>
+        </div>
+        ${ks === 'ok' ? `<span class="row-note ok">${ICON.check}${esc(t('keyOk'))}</span>` : ''}
+        ${ks && ks !== 'ok' && ks !== 'checking' ? `<div class="note error">${ICON.warn}<span>${esc(errText(ks))}</span></div>` : ''}
+        ${st.hasKey && !ks ? `<span class="muted" style="font-size:13px">${esc(t('keySaved'))}</span>` : ''}
+      </div>`
+  } else if (st.step === 2) {
+    body = `
+      <div><h1>${esc(t('soundTitle'))}</h1><p class="lead">${esc(t('soundLead'))}</p></div>
+      <div class="fields">
+        <div class="field">
+          <label for="mic">${esc(t('yourMic'))}</label>
+          <select class="select" id="mic" data-change="mic">
+            <option value="">${esc(t('systemDefault'))}</option>
+            ${st.inputs.map((d) => `<option value="${esc(d.ID)}" ${d.ID === s.micId ? 'selected' : ''}>${esc(d.Name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="src">${esc(t('theirSound'))}</label>
+          <select class="select" id="src" data-change="src">
+            ${(st.sources.length ? st.sources : [{ ID: '', Name: '' }]).map((x) =>
+              `<option value="${esc(x.ID)}" ${x.ID === s.sourceId ? 'selected' : ''}>${esc(x.ID ? t('appSound', { name: x.Name }) : t('allSound'))}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      ${st.sourcesErr ? `<div class="note error">${ICON.warn}<span>${esc(errText(st.sourcesErr))}</span></div>` : ''}
+      <div class="note warn">${ICON.warn}<span>${esc(t('headphones'))}</span></div>`
+  } else {
+    body = `
+      <div><h1>${esc(t('langTitle'))}</h1><p class="lead">${esc(t('langLead'))}</p></div>
+      <div class="fields">
+        <div class="field"><label for="mylang">${esc(t('myLang'))}</label>${langSelect('mylang', s.myLang)}</div>
+        <div class="field"><label for="theirlang">${esc(t('theirLang'))}</label>${langSelect('theirlang', s.theirLang)}</div>
+      </div>
+      <div class="field"><span class="field-label">${esc(t('howToSpeak'))}</span>${modeSegment()}</div>
+      <div class="field">
+        <label for="voice">${esc(t('voice'))}</label>
+        <select class="select" id="voice" data-change="voice">
+          <option value="echo" ${s.voiceMode === 'echo' ? 'selected' : ''}>${esc(t('voiceEcho'))}</option>
+          ${VOICES.map((v) => `<option value="${v}" ${s.voiceMode === 'preset' && s.voicePreset === v ? 'selected' : ''}>${esc(t('voicePreset', { name: v }))}</option>`).join('')}
+        </select>
+      </div>`
+  }
+  const canNext = st.step !== 1 || st.hasKey
+  return `
+    <div class="bar"><div class="steps">
+      <span class="${stepCls(1)}">1 ${esc(t('stepKey'))}</span><span class="sep"></span>
+      <span class="${stepCls(2)}">2 ${esc(t('stepSound'))}</span><span class="sep"></span>
+      <span class="${stepCls(3)}">3 ${esc(t('stepLang'))}</span>
+    </div><div style="flex:1"></div></div>
+    <div class="page"><div class="main">${body}</div></div>
+    <div class="foot">
+      <button class="btn" data-action="back" ${st.step === 1 && !st.hasKey ? 'disabled' : ''}>${esc(t('back'))}</button>
+      <button class="btn btn-primary" data-action="next" ${canNext ? '' : 'disabled'}>${esc(st.step === 3 ? t('done') : t('next'))}</button>
+    </div>`
+}
+
+function viewHome() {
+  const s = st.settings
+  const row = (label, value, extra = '') => `<div class="row"><span class="row-label">${esc(label)}</span><span class="row-value">${value}</span>${extra}</div>`
+  const change = (step) => `<a data-action="edit" data-step="${step}">${esc(t('change'))}</a>`
+  return `
+    <div class="bar"><div class="bar-title">${esc(t('appTitle'))}</div>
+      <button class="icon-btn" aria-label="${esc(t('settings'))}" data-action="edit" data-step="1">${ICON.gear}</button></div>
+    <div class="page">
+      <div class="main">
+        <div><h1>${esc(st.hasKey ? t('ready') : t('notReady'))}</h1><p class="lead">${esc(st.hasKey ? t('readyLead') : t('notReadyLead'))}</p></div>
+        <div class="rows">
+          ${row(t('provider'), 'Gemini Live Translate', st.hasKey ? `<span class="row-note ok">${ICON.check}${esc(t('keyOk'))}</span>` : change(1))}
+          ${row(t('languages'), `${esc(langName(s.myLang))} ⇄ ${esc(langName(s.theirLang))}`, change(3))}
+          ${row(t('yourMic'), esc(micName(s.micId)), change(2))}
+          ${row(t('theirSound'), esc(sourceName(s.sourceId)), change(2))}
+          ${row(t('toCall'), `BlackHole 2ch<small>${esc(t('pickInCall'))}</small>`, `<span class="row-note muted">${esc(t('vmicLater'))}</span>`)}
+        </div>
+        <div class="field"><span class="field-label">${esc(t('howToSpeak'))}</span>${modeSegment()}</div>
+        ${st.startErr ? `<div class="note error">${ICON.warn}<span>${esc(errText(st.startErr))}</span></div>` : ''}
+        <div style="flex:1"></div>
+        <div style="display:flex;align-items:center;gap:16px">
+          <button class="btn btn-primary btn-big" data-action="start" ${st.hasKey && !st.starting ? '' : 'disabled'}>${ICON.play}${esc(st.starting ? t('starting') : t('start'))}</button>
+        </div>
+      </div>
+      <aside class="side"><span class="side-title">${esc(t('recent'))}</span><span class="side-empty">${esc(t('noCalls'))}</span></aside>
+    </div>`
+}
+
+function statusView() {
+  const map = {
+    live: ['', t('live')], connecting: ['warn', t('connecting')], reconnecting: ['warn', t('reconnecting')],
+    offline: ['warn', t('offline')], error: ['off', t('error')], stopped: ['off', t('stopped')],
+  }
+  return map[st.status] || map.connecting
+}
+
+function elapsed() {
+  if (!st.startedAt) return '0:00'
+  const sec = Math.floor((Date.now() - st.startedAt) / 1000)
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60
+  const pad = (n) => String(n).padStart(2, '0')
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
+}
+
+function lineView(l, age) {
+  const old = age >= 4 ? ' old' : ''
+  const partial = l.final ? '' : ' partial'
+  const primary = l.translated || l.original
+  const secondary = l.translated ? l.original : ''
+  if (l.speaker === 'me') {
+    const tag = st.settings.speechMode === 'prompter' ? '' : ''
+    return `<div class="msg me${old}${partial}"><div class="msg-who"><span>${esc(t('me'))}</span>${tag}</div>
+      <div class="msg-primary">${esc(primary)}</div><div class="msg-secondary">${esc(secondary)}</div></div>`
+  }
+  return `<div class="msg${old}${partial}"><div class="msg-who"><span>${esc(t('them'))}</span></div>
+    <div class="msg-primary">${esc(primary)}</div><div class="msg-secondary">${esc(secondary)}</div></div>`
+}
+
+function modeHint() {
+  const m = st.settings.speechMode
+  if (m === 'hotkey') return `<div class="mode-hint">${ICON.mic}<span>${esc(t('hintHold'))}</span><span class="kbd">${esc(hotkeyLabel(st.settings.hotkey))}</span><span>${esc(t('hintSpeak'))}</span></div>`
+  if (m === 'prompter') return `<div class="mode-hint">${ICON.eye}<span>${esc(t('hintPrompter'))}</span></div>`
+  return `<div class="mode-hint"><span class="dot" style="background:var(--accent);box-shadow:none"></span><span>${esc(t('hintAlways'))}</span></div>`
+}
+
+function viewLive() {
+  const [dotCls, label] = statusView()
+  const s = st.settings
+  const shown = st.lines.slice(-40)
+  let banner = ''
+  if (st.status === 'reconnecting') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerReconnecting'))}</span></div>`
+  else if (st.status === 'offline') banner = `<div class="banner">${ICON.refresh}<span>${esc(t('bannerOffline'))}</span></div>`
+  else if (st.status === 'error') banner = `<div class="banner error">${ICON.warn}<span>${esc(errText(st.statusErr))}</span></div>`
+  return `
+    <div class="bar" style="gap:10px;padding-right:6px">
+      <span class="dot ${dotCls}"></span><span class="status-label">${esc(label)}</span>
+      <span class="muted" style="font-size:12px" id="timer">${elapsed()}</span>
+      <span class="chip">${esc(s.myLang.toUpperCase())} ⇄ ${esc(s.theirLang.toUpperCase())}</span>
+      <div style="flex:1"></div>
+      <button class="icon-btn" aria-label="${esc(t('opacity'))}" data-action="opacity">${ICON.drop}</button>
+      <button class="icon-btn" aria-label="${esc(t('pin'))}" aria-pressed="${st.pinned}" data-action="pin">${ICON.pin}</button>
+      <button class="icon-btn" aria-label="${esc(t('collapse'))}" data-action="strip">${ICON.collapse}</button>
+    </div>
+    ${banner}
+    <div class="feed-wrap">
+      ${shown.length ? `<div class="feed">${shown.map((l, i) => lineView(l, shown.length - 1 - i)).join('')}</div><div class="feed-fade"></div>`
+        : `<div class="feed-empty">${esc(t('feedEmpty')).replace('\n', '<br>')}</div>`}
+    </div>
+    <div class="live-foot">${modeHint()}<div style="flex:1"></div>
+      <button class="btn" data-action="stop"><span class="stop-sq"></span>${esc(t('stop'))}</button></div>`
+}
+
+function viewStrip() {
+  const [dotCls] = statusView()
+  const last = [...st.lines].reverse().find((l) => l.speaker === 'them')
+  return `<div class="strip">
+    <span class="dot ${dotCls}"></span>
+    <div class="strip-text">
+      <div class="strip-primary"><b>${esc(t('them').toUpperCase())}</b>${esc(last ? last.translated || last.original : '…')}</div>
+      <div class="strip-secondary">${esc(last && last.translated ? last.original : '')}</div>
+    </div>
+    ${st.settings.speechMode === 'hotkey' ? `<span class="kbd">${esc(hotkeyLabel(st.settings.hotkey))}</span>` : ''}
+    <button class="icon-btn" aria-label="${esc(t('expand'))}" data-action="strip">${ICON.expand}</button>
+  </div>`
+}
+
+// ---------- actions ----------
+
+async function save() {
+  await Go.SaveSettings(st.settings)
+}
+
+async function loadDevices() {
+  const [inputs, sources, sourcesErr] = await Promise.all([Go.ListInputs(), Go.ListSources(), Go.SourcesError()])
+  Object.assign(st, { inputs, sources, sourcesErr })
+}
+
+const actions = {
+  async getkey() { BrowserOpenURL('https://aistudio.google.com/apikey') },
+  async checkkey() {
+    const key = st.keyInput.trim()
+    if (!key) { st.keyState = 'empty'; return render() }
+    st.keyState = 'checking'; render()
+    const err = await Go.APIKeyError(st.settings.provider, key)
+    st.keyState = err || 'ok'
+    if (!err) { st.hasKey = true; st.keyInput = '' }
+    render()
+  },
+  async back() {
+    if (st.step > 1) st.step--
+    else st.view = 'home'
+    render()
+  },
+  async next() {
+    if (st.step === 2 || st.step === 3) await save()
+    if (st.step < 3) {
+      st.step++
+      if (st.step === 2) await loadDevices()
+    } else {
+      st.view = 'home'
+    }
+    render()
+  },
+  async edit(el) {
+    st.step = Number(el.dataset.step) || 1
+    st.keyState = ''
+    if (st.step === 2) await loadDevices()
+    st.view = 'onboarding'
+    render()
+  },
+  async mode(el) {
+    st.settings.speechMode = el.dataset.value
+    await save()
+    render()
+  },
+  async start() {
+    st.starting = true; st.startErr = ''; render()
+    st.lines = []; st.status = 'connecting'; st.statusErr = ''
+    const err = await Go.StartError()
+    st.starting = false
+    if (err) { st.startErr = err; return render() }
+    st.startedAt = Date.now()
+    st.view = 'live'; st.strip = false; st.pinned = true
+    WindowSetSize(380, 560)
+    WindowSetAlwaysOnTop(true)
+    render()
+  },
+  async stop() {
+    await Go.Stop()
+    st.view = 'home'; st.startedAt = 0; st.alpha = 1
+    document.documentElement.style.setProperty('--alpha', 1)
+    WindowSetAlwaysOnTop(false)
+    WindowSetSize(960, 640)
+    render()
+  },
+  async opacity() {
+    const steps = [1, 0.85, 0.7, 0.55]
+    st.alpha = steps[(steps.indexOf(st.alpha) + 1) % steps.length]
+    document.documentElement.style.setProperty('--alpha', st.alpha)
+  },
+  async pin() {
+    st.pinned = !st.pinned
+    WindowSetAlwaysOnTop(st.pinned)
+    render()
+  },
+  async strip() {
+    st.strip = !st.strip
+    if (st.strip) WindowSetSize(560, 64)
+    else WindowSetSize(380, 560)
+    render()
+  },
+}
+
+const changes = {
+  mic(v) { st.settings.micId = v },
+  src(v) { st.settings.sourceId = v },
+  mylang(v) { st.settings.myLang = v },
+  theirlang(v) { st.settings.theirLang = v },
+  voice(v) {
+    if (v === 'echo') st.settings.voiceMode = 'echo'
+    else Object.assign(st.settings, { voiceMode: 'preset', voicePreset: v })
+  },
+}
+
+root.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]')
+  if (!el || el.disabled) return
+  e.preventDefault()
+  actions[el.dataset.action]?.(el)
+})
+root.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]')
+  if (el) changes[el.dataset.change]?.(el.value)
+})
+root.addEventListener('input', (e) => {
+  if (e.target.dataset.input === 'key') { st.keyInput = e.target.value; if (st.keyState && st.keyState !== 'checking') st.keyState = '' }
+})
+root.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.dataset.input === 'key') actions.checkkey()
+})
+
+// ---------- backend events ----------
+
+EventsOn('line', (l) => {
+  const i = st.lines.findIndex((x) => x.id === l.id)
+  if (i >= 0) st.lines[i] = l
+  else st.lines.push(l)
+  if (st.view === 'live') render()
+})
+EventsOn('status', (p) => {
+  st.status = p.status
+  st.statusErr = p.error || ''
+  if (st.view === 'live') render()
+})
+EventsOn('level', (p) => { st.level = p })
+
+setInterval(() => {
+  const el = document.getElementById('timer')
+  if (el) el.textContent = elapsed()
+}, 1000)
+
+// ---------- boot ----------
+
+async function boot() {
+  Environment().then((env) => { document.body.dataset.os = env.platform })
+  st.settings = await Go.GetSettings()
+  setLang(st.settings.uiLang)
+  document.documentElement.lang = st.settings.uiLang
+  st.hasKey = await Go.HasAPIKey(st.settings.provider)
+  await loadDevices()
+  st.view = st.hasKey ? 'home' : 'onboarding'
+  st.step = 1
+  render()
+}
+
+// Dev only: lets the UI be inspected without a key or a call.
+if (import.meta.env.DEV) Object.assign(window, { __st: st, __render: render })
+
+boot()

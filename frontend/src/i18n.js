@@ -1,0 +1,119 @@
+// UI strings, ru and en. Keys are short and stable; add new ones to both.
+const ru = {
+  appTitle: 'Live Translator',
+  settings: 'Настройки',
+  // onboarding
+  stepKey: 'Ключ', stepSound: 'Звук', stepLang: 'Языки и режим',
+  keyTitle: 'Ключ провайдера',
+  keyLead: 'Перевод работает на твоём ключе Gemini. Ключ хранится в системной связке ключей и никуда, кроме Google, не уходит.',
+  provider: 'Провайдер', apiKey: 'API-ключ', getKey: 'Где взять ключ',
+  check: 'Проверить', checking: 'Проверяю…', keyOk: 'ключ работает', keySaved: 'Ключ уже сохранён. Введи новый, чтобы заменить.',
+  soundTitle: 'Настроим звук',
+  soundLead: 'Перевод твоей речи пойдёт в звонок через виртуальный микрофон. Твой живой голос туда не попадает.',
+  yourMic: 'Твой микрофон', theirSound: 'Звук собеседника', systemDefault: 'Системный по умолчанию',
+  allSound: 'Весь системный звук', appSound: 'Приложение: {name}',
+  headphones: 'Нужны наушники: без них голос собеседника из динамиков попадёт в твой микрофон.',
+  langTitle: 'Языки и режим', langLead: 'Всё это можно поменять в любой момент.',
+  myLang: 'Твой язык', theirLang: 'Язык собеседника',
+  howToSpeak: 'Как говорить в звонок', voice: 'Голос перевода',
+  voiceEcho: 'Эхо моего голоса', voicePreset: 'Пресет: {name}',
+  back: 'Назад', next: 'Далее', done: 'Готово',
+  // modes
+  modeAlways: 'Всегда', modeHotkey: 'Хоткей {key}', modePrompter: 'Суфлёр',
+  // home
+  ready: 'Готово к созвону', readyLead: 'Нажми «Начать» и переключайся в звонок.',
+  notReady: 'Почти готово', notReadyLead: 'Остался один шаг — добавь ключ.',
+  languages: 'Языки', change: 'Сменить', toCall: 'В звонок',
+  pickInCall: 'В звонилке выбери его микрофоном', vmicLater: 'проверка в следующей версии',
+  start: 'Начать', starting: 'Подключаюсь…',
+  recent: 'НЕДАВНИЕ СОЗВОНЫ', noCalls: 'Здесь появятся созвоны с разбором.',
+  // live
+  live: 'LIVE', connecting: 'ПОДКЛЮЧЕНИЕ…', reconnecting: 'СВЯЗЬ…', offline: 'НЕТ СВЯЗИ', error: 'ОШИБКА', stopped: 'СТОП',
+  opacity: 'Прозрачность', pin: 'Поверх всех окон', collapse: 'Свернуть в строку', expand: 'Развернуть ленту',
+  stop: 'Стоп', them: 'Он', me: 'Ты',
+  bannerReconnecting: 'Субтитры собеседника переподключаются. Твоя речь идёт в звонок как обычно.',
+  bannerOffline: 'Нет связи с переводчиком. Пробую снова раз в 10 секунд.',
+  feedEmpty: 'Жду речь собеседника.\nВключи звук в звонилке.',
+  hintHold: 'Зажми', hintSpeak: 'и говори', hintAlways: 'Всё сказанное идёт в звонок',
+  hintPrompter: 'Суфлёр: читаешь сам, в звонок ничего не идёт',
+  // errors
+  'err.auth': 'Ключ не принят. Проверь его в Google AI Studio.',
+  'err.quota': 'Кончилась квота или не подключена оплата в Google AI Studio.',
+  'err.permission': 'Нет доступа к звуку. Разреши «Запись экрана и системного звука» и «Микрофон» в Системных настройках → Конфиденциальность и безопасность, потом перезапусти приложение.',
+  'err.no_key': 'Сначала добавь ключ.',
+  'err.empty': 'Вставь ключ.',
+}
+
+const en = {
+  appTitle: 'Live Translator',
+  settings: 'Settings',
+  stepKey: 'Key', stepSound: 'Sound', stepLang: 'Languages & mode',
+  keyTitle: 'Provider key',
+  keyLead: 'Translation runs on your own Gemini key. It is kept in the system keychain and goes nowhere but Google.',
+  provider: 'Provider', apiKey: 'API key', getKey: 'Get a key',
+  check: 'Check', checking: 'Checking…', keyOk: 'key works', keySaved: 'A key is already saved. Enter a new one to replace it.',
+  soundTitle: 'Set up sound',
+  soundLead: 'Your translated speech goes to the call through a virtual microphone. Your live voice never does.',
+  yourMic: 'Your microphone', theirSound: 'Other side’s sound', systemDefault: 'System default',
+  allSound: 'All system audio', appSound: 'App: {name}',
+  headphones: 'Use headphones: otherwise the other side’s voice leaks from the speakers into your mic.',
+  langTitle: 'Languages & mode', langLead: 'You can change all of this at any time.',
+  myLang: 'Your language', theirLang: 'Their language',
+  howToSpeak: 'How you speak into the call', voice: 'Translation voice',
+  voiceEcho: 'Echo my voice', voicePreset: 'Preset: {name}',
+  back: 'Back', next: 'Next', done: 'Done',
+  modeAlways: 'Always', modeHotkey: 'Hotkey {key}', modePrompter: 'Prompter',
+  ready: 'Ready for the call', readyLead: 'Press Start and switch to your call.',
+  notReady: 'Almost there', notReadyLead: 'One step left — add your key.',
+  languages: 'Languages', change: 'Change', toCall: 'Into the call',
+  pickInCall: 'Pick it as the microphone in your call app', vmicLater: 'check comes in the next version',
+  start: 'Start', starting: 'Connecting…',
+  recent: 'RECENT CALLS', noCalls: 'Calls with their reviews will show up here.',
+  live: 'LIVE', connecting: 'CONNECTING…', reconnecting: 'RECONNECTING…', offline: 'OFFLINE', error: 'ERROR', stopped: 'STOPPED',
+  opacity: 'Opacity', pin: 'Always on top', collapse: 'Collapse to a strip', expand: 'Expand',
+  stop: 'Stop', them: 'Them', me: 'You',
+  bannerReconnecting: 'Their subtitles are reconnecting. Your speech still goes into the call.',
+  bannerOffline: 'No connection to the translator. Retrying every 10 seconds.',
+  feedEmpty: 'Waiting for the other side to speak.\nTurn the call sound on.',
+  hintHold: 'Hold', hintSpeak: 'and speak', hintAlways: 'Everything you say goes into the call',
+  hintPrompter: 'Prompter: you read it out, nothing goes into the call',
+  'err.auth': 'The key was rejected. Check it in Google AI Studio.',
+  'err.quota': 'Quota is used up or billing is not set up in Google AI Studio.',
+  'err.permission': 'No access to audio. Allow “Screen & System Audio Recording” and “Microphone” in System Settings → Privacy & Security, then restart the app.',
+  'err.no_key': 'Add a key first.',
+  'err.empty': 'Paste a key.',
+}
+
+const dicts = { ru, en }
+let lang = 'ru'
+
+export function setLang(l) { lang = dicts[l] ? l : 'ru' }
+
+export function t(key, vars = {}) {
+  const s = dicts[lang][key] ?? ru[key] ?? key
+  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '')
+}
+
+// Error code from the backend → readable text; unknown codes pass through.
+export function errText(code) {
+  if (!code) return ''
+  const k = 'err.' + code
+  return dicts[lang][k] ? t(k) : code
+}
+
+export const LANGS = [
+  ['ru', 'Русский'], ['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'],
+  ['it', 'Italiano'], ['pt-BR', 'Português (BR)'], ['uk', 'Українська'], ['pl', 'Polski'], ['tr', 'Türkçe'],
+  ['nl', 'Nederlands'], ['kk', 'Қазақша'], ['zh-Hans', '中文 (简体)'], ['ja', '日本語'], ['ko', '한국어'],
+  ['ar', 'العربية'], ['hi', 'हिन्दी'],
+]
+
+export const VOICES = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr']
+
+export function langName(code) {
+  return (LANGS.find(([c]) => c === code) || [code, code])[1]
+}
+
+export function hotkeyLabel(spec) {
+  return (spec || '').replace('Option', '⌥').replace('Ctrl', 'Ctrl').replace(/\+/g, ' ')
+}

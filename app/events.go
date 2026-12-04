@@ -1,0 +1,47 @@
+package app
+
+import (
+	"errors"
+
+	"github.com/zxchlorka/live-interview-translator/internal/audio"
+	"github.com/zxchlorka/live-interview-translator/internal/translate"
+)
+
+// Wails event names. Payloads: EventLine → session.Line, EventStatus →
+// StatusPayload, EventLevel → LevelPayload.
+const (
+	EventLine   = "line"
+	EventStatus = "status"
+	EventLevel  = "level"
+)
+
+type StatusPayload struct {
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"` // code for the UI: auth | quota | permission | no_key | message
+}
+
+type LevelPayload struct {
+	Them float64 `json:"them"`
+	Me   float64 `json:"me"`
+}
+
+var ErrNoKey = errors.New("no API key for provider")
+
+// errorCode turns an error into a short code the frontend translates.
+// Unknown errors pass through as their message.
+func errorCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, translate.ErrAuth):
+		return "auth"
+	case errors.Is(err, translate.ErrQuota):
+		return "quota"
+	case errors.Is(err, audio.ErrPermission):
+		return "permission"
+	case errors.Is(err, ErrNoKey):
+		return "no_key"
+	default:
+		return err.Error()
+	}
+}
