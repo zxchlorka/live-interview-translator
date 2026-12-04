@@ -34,6 +34,13 @@ jobs:
           hdiutil create -volname "Live Interview Translator" -srcfolder dmg -ov -format UDZO \
             "Live-Interview-Translator-${GITHUB_REF_NAME}-macos.dmg"
 
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install nsis -y --no-progress
+          echo "C:/Program Files (x86)/NSIS" >> "$GITHUB_PATH"
+
       - name: Build Windows installer
         if: runner.os == 'Windows'
         shell: bash
