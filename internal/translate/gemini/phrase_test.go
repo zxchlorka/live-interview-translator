@@ -31,7 +31,7 @@ func TestPauseFinalizesPhrase(t *testing.T) {
 		delta(ctx, c, "inputTranscription", "Next question.")
 		delta(ctx, c, "outputTranscription", "Следующий вопрос.")
 	})
-	s := open(t, l, translate.Config{TargetLang: "ru"})
+	s := open(t, l, translate.Config{TargetLang: "ru", ReturnAudio: true})
 	if ev := nextEvent(t, s, translate.EvSourceFinal); ev.Text != "Tell me about yourself." {
 		t.Fatalf("first final = %q", ev.Text)
 	}
@@ -52,7 +52,7 @@ func TestPauseWaitsForLateTranslation(t *testing.T) {
 		time.Sleep(150 * time.Millisecond) // > gap, translation still coming
 		delta(ctx, c, "outputTranscription", "Как ты справляешься с лагом Kafka?")
 	})
-	s := open(t, l, translate.Config{TargetLang: "ru"})
+	s := open(t, l, translate.Config{TargetLang: "ru", ReturnAudio: true})
 	nextEvent(t, s, translate.EvSourceFinal)
 	if ev := nextEvent(t, s, translate.EvTargetFinal); ev.Text != "Как ты справляешься с лагом Kafka?" {
 		t.Fatalf("target final = %q", ev.Text)
@@ -71,7 +71,7 @@ func TestPauseIgnoresNonTextMessages(t *testing.T) {
 			time.Sleep(30 * time.Millisecond)
 		}
 	})
-	s := open(t, l, translate.Config{TargetLang: "ru"})
+	s := open(t, l, translate.Config{TargetLang: "ru", ReturnAudio: true})
 	start := time.Now()
 	nextEvent(t, s, translate.EvTargetFinal)
 	if d := time.Since(start); d > 450*time.Millisecond {

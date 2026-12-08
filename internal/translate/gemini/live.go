@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -45,6 +44,7 @@ const lateTranslation = 3
 type Live struct {
 	apiKey, model string
 	ws, rest      string
+	phrases       phraseModel // translates subtitle phrases
 }
 
 func New(apiKey, model string) translate.Translator {
@@ -52,7 +52,7 @@ func New(apiKey, model string) translate.Translator {
 }
 
 func newLive(apiKey, model, ws, rest string) *Live {
-	return &Live{apiKey: apiKey, model: model, ws: ws, rest: rest}
+	return &Live{apiKey: apiKey, model: model, ws: ws, rest: rest, phrases: newText(apiKey, subtitleTextModel, rest)}
 }
 
 func (l *Live) Name() string { return "gemini" }
@@ -88,30 +88,26 @@ func statusErr(code int) error {
 func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session, error) {
 	ctx, cancelHS := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancelHS()
-	text := !c.ReturnAudio && !textRejected.Load()
-	conn, err := l.handshake(ctx, c, text)
-	if text && errors.Is(err, errTextRejected) {
-		textRejected.Store(true)
-		conn, err = l.handshake(ctx, c, false)
+	setup := setupMessage(l.model, c)
+	if !c.ReturnAudio {
+		setup = transcribeSetup()
 	}
+	conn, err := l.handshake(ctx, setup)
 	if err != nil {
 		return nil, err
 	}
 	sctx, cancel := context.WithCancel(context.Background())
-	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, gap: phraseGap, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
+	s := &session{conn: conn, cfg: c, sourceOnly: !c.ReturnAudio, writeTimeout: writeTimeout, gap: phraseGap,
+		events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
 	go s.readLoop()
 	go s.pingLoop(pingEvery, pingTimeout)
-	return s, nil
+	if c.ReturnAudio {
+		return s, nil
+	}
+	return newSubtitles(s, l.phrases, c.TargetLang), nil
 }
 
-// textRejected: the model refused a TEXT-only session (the API stopped
-// allowing it in Dec 2026). Subtitles then ask for AUDIO and drop the audio,
-// until the app restarts and tries TEXT again.
-var textRejected atomic.Bool
-
-var errTextRejected = errors.New("gemini: TEXT-only output not supported")
-
-func (l *Live) handshake(ctx context.Context, c translate.Config, text bool) (*websocket.Conn, error) {
+func (l *Live) handshake(ctx context.Context, setup map[string]any) (*websocket.Conn, error) {
 	// The key goes in a header, so the URL is safe to appear in errors.
 	conn, resp, err := websocket.Dial(ctx, l.ws, &websocket.DialOptions{
 		HTTPHeader: http.Header{"x-goog-api-key": {l.apiKey}},
@@ -125,17 +121,13 @@ func (l *Live) handshake(ctx context.Context, c translate.Config, text bool) (*w
 		return nil, fmt.Errorf("gemini: dial: %w", err)
 	}
 	conn.SetReadLimit(8 << 20)
-	if err := writeJSON(ctx, conn, setupMessage(l.model, c, text)); err != nil {
+	if err := writeJSON(ctx, conn, setup); err != nil {
 		conn.CloseNow()
 		return nil, err
 	}
 	var first serverMsg
 	if err := readJSON(ctx, conn, &first); err != nil {
 		conn.CloseNow()
-		var ce websocket.CloseError
-		if text && errors.As(err, &ce) && strings.Contains(strings.ToLower(ce.Reason), "modalit") {
-			return nil, errTextRejected
-		}
 		return nil, closeErr(err)
 	}
 	if first.SetupComplete == nil {
@@ -166,15 +158,11 @@ func (s *session) pingLoop(every, timeout time.Duration) {
 	}
 }
 
-// setupMessage: text asks for TEXT only. Subtitles need no speech, and TEXT
-// skips the synthesized speech, the most expensive part of the output.
-func setupMessage(model string, c translate.Config, text bool) map[string]any {
-	mod := "AUDIO"
-	if text {
-		mod = "TEXT"
-	}
+// setupMessage: speech-to-speech translation. The translate models accept
+// AUDIO output only (TEXT is refused since Dec 2026).
+func setupMessage(model string, c translate.Config) map[string]any {
 	gen := map[string]any{
-		"responseModalities": []string{mod},
+		"responseModalities": []string{"AUDIO"},
 		"translationConfig":  map[string]any{"targetLanguageCode": c.TargetLang},
 	}
 	// No speechConfig = instant voice replication ("echo").
@@ -219,6 +207,7 @@ type session struct {
 
 	writeTimeout time.Duration
 	gap          time.Duration
+	sourceOnly   bool // transcription session: no translation will come
 
 	// Transcripts arrive as deltas; a turn boundary finalizes them.
 	// ponytail: delta-vs-cumulative is undocumented, confirm on the spike.
@@ -295,7 +284,7 @@ func (s *session) readLoop() {
 				waited = 0
 			}
 		case <-idle.C:
-			if s.dst.Len() == 0 && waited < lateTranslation {
+			if !s.sourceOnly && s.dst.Len() == 0 && waited < lateTranslation {
 				waited++
 				idle.Reset(s.gap)
 				continue

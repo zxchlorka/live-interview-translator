@@ -16,10 +16,21 @@ func NewText(apiKey, model string) *Text { return newText(apiKey, model, restEnd
 
 func newText(apiKey, model, rest string) *Text { return &Text{apiKey, model, rest} }
 
+// Complete asks for a JSON answer (reviews).
 func (t *Text) Complete(ctx context.Context, prompt string) (string, error) {
+	return t.generate(ctx, prompt, map[string]any{"responseMimeType": "application/json"})
+}
+
+// Plain asks for a plain-text answer (subtitle translation).
+func (t *Text) Plain(ctx context.Context, prompt string) (string, error) {
+	s, err := t.generate(ctx, prompt, map[string]any{})
+	return strings.TrimSpace(s), err
+}
+
+func (t *Text) generate(ctx context.Context, prompt string, gen map[string]any) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"contents":         []any{map[string]any{"parts": []any{map[string]any{"text": prompt}}}},
-		"generationConfig": map[string]any{"responseMimeType": "application/json"},
+		"generationConfig": gen,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.rest+"/v1beta/models/"+t.model+":generateContent", bytes.NewReader(body))
 	if err != nil {

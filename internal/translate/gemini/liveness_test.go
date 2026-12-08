@@ -42,7 +42,7 @@ func shortTimers(t *testing.T) {
 
 func TestDeadConnectionClosesSession(t *testing.T) {
 	shortTimers(t)
-	s, err := stuckServer(t, true).Open(context.Background(), translate.Config{TargetLang: "ru"})
+	s, err := stuckServer(t, true).Open(context.Background(), translate.Config{TargetLang: "ru", ReturnAudio: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDeadConnectionClosesSession(t *testing.T) {
 func TestHealthyConnectionStaysOpen(t *testing.T) {
 	shortTimers(t)
 	_, l := newFakeServer(t, nil) // reads continuously, so pings get answered
-	s := open(t, l, translate.Config{TargetLang: "ru"})
+	s := open(t, l, translate.Config{TargetLang: "ru", ReturnAudio: true})
 	select {
 	case ev := <-s.Events():
 		t.Fatalf("healthy session got %+v", ev)
@@ -74,7 +74,7 @@ func TestHealthyConnectionStaysOpen(t *testing.T) {
 func TestOpenHandshakeTimeout(t *testing.T) {
 	shortTimers(t)
 	start := time.Now()
-	if _, err := stuckServer(t, false).Open(context.Background(), translate.Config{}); err == nil {
+	if _, err := stuckServer(t, false).Open(context.Background(), translate.Config{ReturnAudio: true}); err == nil {
 		t.Fatal("Open succeeded without setupComplete")
 	}
 	if d := time.Since(start); d > time.Second {

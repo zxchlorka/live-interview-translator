@@ -49,7 +49,7 @@
 1. Открой [Google AI Studio](https://aistudio.google.com/apikey) и создай API-ключ.
 2. Вставь ключ в приложение. Приложение сразу проверит ключ.
 
-Перевод оплачивается по тарифам Google, цены — на странице [ai.google.dev/pricing](https://ai.google.dev/pricing). Во время созвона открыты две сессии перевода: собеседник и ты.
+Перевод оплачивается по тарифам Google, цены — на странице [ai.google.dev/pricing](https://ai.google.dev/pricing). Во время созвона работают две сессии. Твою речь переводит `gemini-4-live-translate`, голосом. Речь собеседника записывает `gemini-3.5-transcribe-live`, а каждую фразу переводит `gemini-3.5-flash-lite`: для субтитров это в 4 раза дешевле.
 
 ### Режимы
 
@@ -123,7 +123,7 @@ Their subtitles work without the cable. Use headphones, or their voice leaks fro
 
 ### Gemini key
 
-Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and paste it into the app; it is checked right away. Usage is billed by Google: see [ai.google.dev/pricing](https://ai.google.dev/pricing). A call keeps two translation sessions open, one per side.
+Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and paste it into the app; it is checked right away. Usage is billed by Google: see [ai.google.dev/pricing](https://ai.google.dev/pricing). A call runs two sessions: `gemini-4-live-translate` voices your speech; the other side is transcribed by `gemini-3.5-transcribe-live` and each phrase is translated by `gemini-3.5-flash-lite`, about 4× cheaper for subtitles.
 
 ### Modes
 

@@ -163,7 +163,7 @@ func TestLiveTailSilence(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
-			s, err := New(key, model).Open(ctx, translate.Config{TargetLang: "ru"})
+			s, err := New(key, model).Open(ctx, translate.Config{TargetLang: "ru", ReturnAudio: true})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
