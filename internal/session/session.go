@@ -42,7 +42,7 @@ const (
 
 type Deps struct {
 	Translator translate.Translator
-	System     audio.Capture
+	System     audio.Capture // nil: no "them" pipeline (voice check)
 	Mic        audio.Capture // nil: no "me" pipeline
 	VirtualMic audio.Player  // nil: translated speech is not played anywhere
 	// VirtualMicRate is the rate VirtualMic was opened at; translated audio
@@ -82,13 +82,15 @@ func voiceOf(s settings.Settings) translate.Voice {
 // "them" failing to open fails Start; "me" failing is reported via OnMeStatus.
 func (s *Session) Start(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
-	s.them = &pipeline{s: s, speaker: Them, capture: s.d.System, onStatus: s.d.OnStatus,
-		cfg: translate.Config{TargetLang: s.set.MyLang}}
-	s.them.status(StatusConnecting, nil)
-	if err := s.them.start(ctx); err != nil {
-		cancel()
-		s.them.status(StatusError, err)
-		return err
+	if s.d.System != nil {
+		s.them = &pipeline{s: s, speaker: Them, capture: s.d.System, onStatus: s.d.OnStatus,
+			cfg: translate.Config{TargetLang: s.set.MyLang}}
+		s.them.status(StatusConnecting, nil)
+		if err := s.them.start(ctx); err != nil {
+			cancel()
+			s.them.status(StatusError, err)
+			return err
+		}
 	}
 	if s.d.Mic != nil {
 		s.gate = NewGate(s.set.SpeechMode)
@@ -143,12 +145,15 @@ func (s *Session) Stop() []Line {
 	s.mu.Unlock()
 	if started {
 		cancel()
-		s.them.capture.Stop()
-		if s.me != nil {
-			s.me.capture.Stop()
+		for _, p := range []*pipeline{s.them, s.me} {
+			if p != nil {
+				p.capture.Stop()
+			}
 		}
 		s.wg.Wait()
-		s.them.status(StatusStopped, nil)
+		if s.them != nil {
+			s.them.status(StatusStopped, nil)
+		}
 		if s.me != nil {
 			s.me.status(StatusStopped, nil)
 		}

@@ -59,9 +59,12 @@ type App struct {
 	unhotkey func()
 	hkGen    int  // bumped on every hotkey change: stale retries stop
 	hkAsked  bool // the Accessibility prompt was shown in this run
-	fallback *audio.Fallback
-	callID   string
-	lvl      *levels
+
+	check       *session.Session // voice check: your speech into your own headphones
+	checkPlayer audio.Player
+	fallback    *audio.Fallback
+	callID      string
+	lvl         *levels
 }
 
 func New() *App {
@@ -127,7 +130,7 @@ func (a *App) Startup(ctx context.Context) {
 }
 
 // Shutdown is called by Wails on quit; it stops a running call.
-func (a *App) Shutdown(context.Context) { a.Stop() }
+func (a *App) Shutdown(context.Context) { a.StopCheck(); a.Stop() }
 
 func (a *App) GetSettings() settings.Settings {
 	s, err := settings.Load(a.d.SettingsDir)
@@ -202,6 +205,7 @@ func (a *App) Start() error {
 	if a.sess != nil {
 		return errors.New("call already running")
 	}
+	a.stopCheck()
 	s := a.GetSettings()
 	key, err := keystore.Get(s.Provider)
 	if errors.Is(err, keystore.ErrNotFound) {
@@ -269,6 +273,89 @@ func (a *App) Start() error {
 	a.sess, a.callID = sess, callID
 	a.syncHotkey(s)
 	return nil
+}
+
+// checkLimit: the voice check uses the API key, so it never runs for long.
+var checkLimit = 60 * time.Second
+
+// errCheckMicIsCable: the chosen mic is the virtual cable, nothing to check.
+var errCheckMicIsCable = errors.New(string(WarnMicIsCable))
+
+// StartCheck translates your speech with the settings on screen (not yet
+// saved) and plays it to the default output: hear how your translation sounds.
+func (a *App) StartCheck(s settings.Settings) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sess != nil {
+		return errors.New("call already running")
+	}
+	a.stopCheck()
+	key, err := keystore.Get(s.Provider)
+	if errors.Is(err, keystore.ErrNotFound) {
+		return ErrNoKey
+	}
+	if err != nil {
+		return err
+	}
+	if a.isCableMic(s.MicID) {
+		return errCheckMicIsCable
+	}
+	tr, err := a.d.NewTranslator(s.Provider, key, s.Model)
+	if err != nil {
+		return err
+	}
+	mic, err := a.d.NewMic(s.MicID)
+	if err != nil {
+		return err
+	}
+	p, err := a.d.NewPlayer("", playerRate) // the default output: your headphones
+	if err != nil {
+		return err
+	}
+	a.lvl = &levels{emit: a.d.Emit}
+	s.SpeechMode = settings.SpeechAlways
+	sess := session.New(session.Deps{
+		Translator: tr, Mic: a.lvl.tap(mic, &a.lvl.me),
+		VirtualMic: p, VirtualMicRate: playerRate,
+		OnLine:     func(l session.Line) { a.d.Emit(EventLine, l) },
+		OnMeStatus: a.statusEmitter("me"),
+	}, s)
+	if err := sess.Start(context.Background()); err != nil {
+		p.Close()
+		return err
+	}
+	a.check, a.checkPlayer = sess, p
+	time.AfterFunc(checkLimit, func() {
+		a.mu.Lock()
+		mine := a.check == sess
+		if mine {
+			a.stopCheck()
+		}
+		a.mu.Unlock()
+		if mine {
+			a.d.Emit(EventCheck, "timeout")
+		}
+	})
+	return nil
+}
+
+// CheckError is StartCheck for the frontend: "" on success, else an error code.
+func (a *App) CheckError(s settings.Settings) string { return errorCode(a.StartCheck(s)) }
+
+func (a *App) StopCheck() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopCheck()
+}
+
+// stopCheck: called with a.mu held.
+func (a *App) stopCheck() {
+	if a.check == nil {
+		return
+	}
+	a.check.Stop()
+	a.checkPlayer.Close()
+	a.check, a.checkPlayer = nil, nil
 }
 
 // isCableMic: id "" means the OS default input, resolved here.

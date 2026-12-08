@@ -176,3 +176,17 @@ func TestSetModeAndPTT(t *testing.T) {
 	r.mic.Push(voice())
 	waitFor(t, "frame in always mode", func() bool { return len(me.Sent()) >= 2 })
 }
+
+// A voice check has only the "me" pipeline: no system capture at all.
+func TestStartWithoutSystem(t *testing.T) {
+	tr := fake.New()
+	mic := audio.NewFakeCapture()
+	s := New(Deps{Translator: tr, Mic: mic}, settings.Default())
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if n := len(tr.Sessions()); n != 1 || !tr.Sessions()[0].Config().ReturnAudio {
+		t.Fatalf("want one voice session, got %d", n)
+	}
+	s.Stop()
+}

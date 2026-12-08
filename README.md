@@ -57,6 +57,10 @@
 - **Хоткей.** Перевод идёт, только пока ты держишь `⌥ Space` (на Windows — `Ctrl+Shift+Space`).
 - **Суфлёр.** Перевод твоей речи виден только тебе, и ты читаешь его вслух сам. В звонок ничего не уходит.
 
+### Проверка голоса
+
+Кнопка «Проверить голос» есть на главном экране и в настройках голоса. Говори в микрофон, и перевод твоей речи придёт в твои наушники. Так слышно, как тебя услышит собеседник. Проверка идёт через твой ключ Gemini, поэтому она не бесплатна: около 4 центов за минуту. Через минуту проверка остановится сама.
+
 ### Приватность
 
 - Звук уходит только в Google, к выбранной модели перевода. Звук приложение не записывает и не хранит.
@@ -126,6 +130,10 @@ Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and 
 - **Always**: everything you say is translated into the call.
 - **Hotkey**: only while you hold `⌥ Space` (Windows: `Ctrl+Shift+Space`).
 - **Prompter**: you see the translation and read it out yourself; nothing goes into the call.
+
+### Voice test
+
+"Test my voice" on the home screen and next to the voice setting plays the translation of your speech into your headphones, so you hear what the other side will hear. It runs on your Gemini key and is not free: about 4 cents a minute. It stops by itself after a minute.
 
 ### Privacy
 

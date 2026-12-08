@@ -6,6 +6,10 @@ export function APIKeyError(arg1, arg2) {
   return window['go']['app']['App']['APIKeyError'](arg1, arg2);
 }
 
+export function CheckError(arg1) {
+  return window['go']['app']['App']['CheckError'](arg1);
+}
+
 export function CopyForAI(arg1) {
   return window['go']['app']['App']['CopyForAI'](arg1);
 }
@@ -94,12 +98,20 @@ export function Start() {
   return window['go']['app']['App']['Start']();
 }
 
+export function StartCheck(arg1) {
+  return window['go']['app']['App']['StartCheck'](arg1);
+}
+
 export function StartError() {
   return window['go']['app']['App']['StartError']();
 }
 
 export function Stop() {
   return window['go']['app']['App']['Stop']();
+}
+
+export function StopCheck() {
+  return window['go']['app']['App']['StopCheck']();
 }
 
 export function VirtualMicName() {

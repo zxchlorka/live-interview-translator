@@ -23,6 +23,7 @@ const st = {
   strip: false, pinned: true, alpha: 1,
   level: { them: 0, me: 0 },
   meStatus: '', meErr: '', ptt: false, warnings: [],
+  checking: false, checkErr: '', checkLine: null, checkEnded: false,
   vmic: '', preflight: [],
   calls: [], call: null, tab: 'review', reviewing: {}, reviewErr: {}, delSure: false, notice: '',
 }
@@ -151,7 +152,8 @@ function viewOnboarding() {
           <option value="echo" ${s.voiceMode === 'echo' ? 'selected' : ''}>${esc(t('voiceEcho'))}</option>
           ${VOICES.map((v) => `<option value="${v}" ${s.voiceMode === 'preset' && s.voicePreset === v ? 'selected' : ''}>${esc(t('voicePreset', { name: v }))}</option>`).join('')}
         </select>
-      </div>`
+      </div>
+      ${checkBlock()}`
   }
   const canNext = st.step !== 1 || st.hasKey
   return `
@@ -165,6 +167,35 @@ function viewOnboarding() {
       <button class="btn" data-action="back" ${st.step === 1 && !st.hasKey ? 'disabled' : ''}>${esc(t('back'))}</button>
       <button class="btn btn-primary" data-action="next" ${canNext ? '' : 'disabled'}>${esc(st.step === 3 ? t('done') : t('next'))}</button>
     </div>`
+}
+
+// Voice check: your speech, translated with the settings on screen, into your headphones.
+function checkBlock() {
+  const l = st.checkLine
+  let body = ''
+  if (st.checking) {
+    const live = st.meStatus === 'live'
+    body = `<div style="display:flex;align-items:center;gap:12px">
+        <div class="meter" id="check-meter"><div style="width:${Math.min(100, st.level.me * 400)}%"></div></div>
+        <span class="muted" style="font-size:13px">${esc(live ? t('checkSpeak') : t('checkConnecting'))}</span></div>
+      ${l ? `<div class="check-line"><span>${esc(l.original)}</span><b>${esc(l.translated)}</b></div>` : ''}`
+  }
+  const err = st.checkErr || (st.checking && st.meStatus === 'error' ? st.meErr : '')
+  return `<div class="field check">
+      <div style="display:flex;align-items:center;gap:12px">
+        <button class="btn" data-action="check" ${st.hasKey ? '' : 'disabled'}>${ICON.mic}${esc(st.checking ? t('checkStop') : t('checkVoice'))}</button>
+      </div>
+      ${body}
+      ${err ? `<div class="note error">${ICON.warn}<span>${esc(err === 'mic_is_cable' ? warnText(err) : errText(err))}</span></div>` : ''}
+      ${st.checkEnded && !st.checking ? `<span class="muted" style="font-size:13px">${esc(t('checkEnded'))}</span>` : ''}
+      <div class="note warn">${ICON.warn}<span>${esc(t('checkPaid'))}</span></div>
+    </div>`
+}
+
+async function endCheck() {
+  if (!st.checking) return
+  st.checking = false
+  await Go.StopCheck()
 }
 
 function viewHome() {
@@ -186,6 +217,7 @@ function viewHome() {
             st.vmic ? `<span class="row-note ok">${ICON.check}${esc(t('found'))}</span>` : change(2))}
         </div>
         <div class="field"><span class="field-label">${esc(t('howToSpeak'))}</span>${modeSegment()}</div>
+        ${checkBlock()}
         ${st.preflight.map((w) => `<div class="note warn">${ICON.warn}<span>${esc(warnText(w))}</span></div>`).join('')}
         ${st.startErr ? `<div class="note error">${ICON.warn}<span>${esc(errText(st.startErr))}</span></div>` : ''}
         <div style="flex:1"></div>
@@ -409,12 +441,22 @@ const actions = {
     if (!err) { st.hasKey = true; st.keyInput = '' }
     render()
   },
+  async check() {
+    if (st.checking) { await endCheck(); render(); return }
+    Object.assign(st, { checkErr: '', checkLine: null, checkEnded: false, meStatus: 'connecting', meErr: '' })
+    st.checking = true; render()
+    const err = await Go.CheckError(st.settings)
+    if (err) { st.checking = false; st.checkErr = err }
+    render()
+  },
   async back() {
+    await endCheck()
     if (st.step > 1) st.step--
     else st.view = 'home'
     render()
   },
   async next() {
+    await endCheck()
     if (st.step === 2 || st.step === 3) await save()
     if (st.step < 3) {
       st.step++
@@ -425,6 +467,7 @@ const actions = {
     render()
   },
   async edit(el) {
+    await endCheck()
     st.step = Number(el.dataset.step) || 1
     st.keyState = ''
     if (st.step === 2) await loadDevices()
@@ -444,6 +487,7 @@ const actions = {
     render()
   },
   async start() {
+    st.checking = false // the backend ends the check itself
     st.starting = true; st.startErr = ''; render()
     st.lines = []; st.status = 'connecting'; st.statusErr = ''
     st.meStatus = ''; st.meErr = ''; st.ptt = false; st.warnings = []
@@ -533,6 +577,7 @@ const changes = {
   voice(v) {
     if (v === 'echo') st.settings.voiceMode = 'echo'
     else Object.assign(st.settings, { voiceMode: 'preset', voicePreset: v })
+    if (st.checking) { st.checking = false; actions.check() } // hear the new voice
   },
 }
 
@@ -556,6 +601,7 @@ root.addEventListener('keydown', (e) => {
 // ---------- backend events ----------
 
 EventsOn('line', (l) => {
+  if (st.checking) { st.checkLine = l; render(); return }
   const i = st.lines.findIndex((x) => x.id === l.id)
   if (i >= 0) st.lines[i] = l
   else st.lines.push(l)
@@ -563,14 +609,18 @@ EventsOn('line', (l) => {
 })
 EventsOn('status', (p) => {
   if (p.speaker === 'me') { st.meStatus = p.status; st.meErr = p.error || '' }
+  if (st.checking) { render(); return }
   else { st.status = p.status; st.statusErr = p.error || '' }
   if (st.view === 'live') render()
 })
 EventsOn('level', (p) => {
   const was = speaking()
   st.level = p
+  const m = document.querySelector('#check-meter > div')
+  if (m) m.style.width = `${Math.min(100, p.me * 400)}%`
   if (st.view === 'live' && !st.strip && was !== speaking()) render()
 })
+EventsOn('check', () => { st.checking = false; st.checkEnded = true; render() })
 EventsOn('ptt', (down) => { st.ptt = down; if (st.view === 'live') render() })
 EventsOn('review', async (p) => {
   delete st.reviewing[p.callId]

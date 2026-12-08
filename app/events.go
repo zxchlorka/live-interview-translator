@@ -16,6 +16,7 @@ const (
 	EventWarning = "warning"
 	EventPTT     = "ptt" // bool: push-to-talk key down
 	EventReview  = "review"
+	EventCheck   = "check" // string: why the voice check ended ("timeout")
 )
 
 type ReviewPayload struct {
