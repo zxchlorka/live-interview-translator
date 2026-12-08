@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -87,6 +88,30 @@ func statusErr(code int) error {
 func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session, error) {
 	ctx, cancelHS := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancelHS()
+	text := !c.ReturnAudio && !textRejected.Load()
+	conn, err := l.handshake(ctx, c, text)
+	if text && errors.Is(err, errTextRejected) {
+		textRejected.Store(true)
+		conn, err = l.handshake(ctx, c, false)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sctx, cancel := context.WithCancel(context.Background())
+	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, gap: phraseGap, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
+	go s.readLoop()
+	go s.pingLoop(pingEvery, pingTimeout)
+	return s, nil
+}
+
+// textRejected: the model refused a TEXT-only session (the API stopped
+// allowing it in Dec 2026). Subtitles then ask for AUDIO and drop the audio,
+// until the app restarts and tries TEXT again.
+var textRejected atomic.Bool
+
+var errTextRejected = errors.New("gemini: TEXT-only output not supported")
+
+func (l *Live) handshake(ctx context.Context, c translate.Config, text bool) (*websocket.Conn, error) {
 	// The key goes in a header, so the URL is safe to appear in errors.
 	conn, resp, err := websocket.Dial(ctx, l.ws, &websocket.DialOptions{
 		HTTPHeader: http.Header{"x-goog-api-key": {l.apiKey}},
@@ -100,24 +125,24 @@ func (l *Live) Open(ctx context.Context, c translate.Config) (translate.Session,
 		return nil, fmt.Errorf("gemini: dial: %w", err)
 	}
 	conn.SetReadLimit(8 << 20)
-	if err := writeJSON(ctx, conn, setupMessage(l.model, c)); err != nil {
+	if err := writeJSON(ctx, conn, setupMessage(l.model, c, text)); err != nil {
 		conn.CloseNow()
 		return nil, err
 	}
 	var first serverMsg
 	if err := readJSON(ctx, conn, &first); err != nil {
 		conn.CloseNow()
+		var ce websocket.CloseError
+		if text && errors.As(err, &ce) && strings.Contains(strings.ToLower(ce.Reason), "modalit") {
+			return nil, errTextRejected
+		}
 		return nil, closeErr(err)
 	}
 	if first.SetupComplete == nil {
 		conn.CloseNow()
 		return nil, fmt.Errorf("gemini: expected setupComplete")
 	}
-	sctx, cancel := context.WithCancel(context.Background())
-	s := &session{conn: conn, cfg: c, writeTimeout: writeTimeout, gap: phraseGap, events: make(chan translate.Event, 256), ctx: sctx, cancel: cancel}
-	go s.readLoop()
-	go s.pingLoop(pingEvery, pingTimeout)
-	return s, nil
+	return conn, nil
 }
 
 // pingLoop drops the connection when the peer stops answering; readLoop
@@ -141,12 +166,12 @@ func (s *session) pingLoop(every, timeout time.Duration) {
 	}
 }
 
-func setupMessage(model string, c translate.Config) map[string]any {
-	// Subtitles only need text: TEXT skips the synthesized speech, the most
-	// expensive part of the output (checked on the real API).
-	mod := "TEXT"
-	if c.ReturnAudio {
-		mod = "AUDIO"
+// setupMessage: text asks for TEXT only. Subtitles need no speech, and TEXT
+// skips the synthesized speech, the most expensive part of the output.
+func setupMessage(model string, c translate.Config, text bool) map[string]any {
+	mod := "AUDIO"
+	if text {
+		mod = "TEXT"
 	}
 	gen := map[string]any{
 		"responseModalities": []string{mod},

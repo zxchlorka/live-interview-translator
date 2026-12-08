@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,14 +20,15 @@ import (
 // fakeServer accepts one Live connection, records the setup message and
 // every client message after it, and runs script once setup is acknowledged.
 type fakeServer struct {
-	setup  chan map[string]any
-	msgs   chan map[string]any
-	script func(ctx context.Context, c *websocket.Conn)
+	rejectText atomic.Bool // close like the real API does since Dec 2026
+	setup      chan map[string]any
+	msgs       chan map[string]any
+	script     func(ctx context.Context, c *websocket.Conn)
 }
 
 func newFakeServer(t *testing.T, script func(ctx context.Context, c *websocket.Conn)) (*fakeServer, *Live) {
 	t.Helper()
-	fs := &fakeServer{setup: make(chan map[string]any, 1), msgs: make(chan map[string]any, 64), script: script}
+	fs := &fakeServer{setup: make(chan map[string]any, 4), msgs: make(chan map[string]any, 64), script: script}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -39,6 +41,10 @@ func newFakeServer(t *testing.T, script func(ctx context.Context, c *websocket.C
 			return
 		}
 		fs.setup <- m
+		if mods, _ := dig(m, "setup", "generationConfig", "responseModalities").([]any); fs.rejectText.Load() && len(mods) == 1 && mods[0] == "TEXT" {
+			c.Close(websocket.StatusInvalidFramePayloadData, "The requested combination of response modalities (TEXT) is not supported by the model. models/gemini-4-live-translate accep")
+			return
+		}
 		_ = writeJSON(ctx, c, map[string]any{"setupComplete": map[string]any{}})
 		go func() {
 			for {
@@ -290,5 +296,38 @@ func TestSubtitlesAskForTextOnly(t *testing.T) {
 	mods2, _ := dig(<-fs2.setup, "setup", "generationConfig", "responseModalities").([]any)
 	if len(mods2) != 1 || mods2[0] != "AUDIO" {
 		t.Errorf("voice session modalities = %v, want [AUDIO]", mods2)
+	}
+}
+
+// The real API stopped accepting TEXT for live translate (seen 2026-12-08):
+// subtitles fall back to AUDIO, drop the audio, and stop asking for TEXT.
+func TestSubtitlesFallBackToAudio(t *testing.T) {
+	t.Cleanup(func() { textRejected.Store(false) })
+	fs, l := newFakeServer(t, func(ctx context.Context, c *websocket.Conn) {
+		writeJSON(ctx, c, map[string]any{"serverContent": map[string]any{"modelTurn": map[string]any{
+			"parts": []any{map[string]any{"inlineData": map[string]any{"mimeType": "audio/pcm", "data": "AQACAA=="}}}}}})
+		writeJSON(ctx, c, map[string]any{"serverContent": map[string]any{"outputTranscription": map[string]any{"text": "Привет."}}})
+		writeJSON(ctx, c, map[string]any{"serverContent": map[string]any{"turnComplete": true}})
+	})
+	fs.rejectText.Store(true)
+	s := open(t, l, translate.Config{TargetLang: "ru"})
+	mods := func() any { return dig(<-fs.setup, "setup", "generationConfig", "responseModalities") }
+	if m := mods(); m.([]any)[0] != "TEXT" {
+		t.Fatalf("first try = %v, want TEXT", m)
+	}
+	if m := mods(); m.([]any)[0] != "AUDIO" {
+		t.Fatalf("retry = %v, want AUDIO", m)
+	}
+	for ev := range s.Events() {
+		if ev.Kind == translate.EvAudio {
+			t.Fatal("subtitles session passed audio on")
+		}
+		if ev.Kind == translate.EvTargetFinal {
+			break
+		}
+	}
+	open(t, l, translate.Config{TargetLang: "ru"})
+	if m := mods(); m.([]any)[0] != "AUDIO" {
+		t.Fatalf("next session asked for %v again", m)
 	}
 }
